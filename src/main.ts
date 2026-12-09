@@ -20,6 +20,7 @@
 
 import './style.css';
 import './help';
+import './fullscreen';
 import {
   addChild, addSibling, ancestors, clone, cloneWithNewIds, createMap, find, fromOutline,
   insertChildren, moveNode, remove, toOutline, type DropMode, type MapNode, type MindMap, type Side,

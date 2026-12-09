@@ -457,3 +457,29 @@ body.dark .help-row { border-color: #3a3a3c; }
 body.dark .help-card kbd { background: #3a3a3c; border-color: #545458; color: #f2f2f7; }
 body.dark #help-close { background: #3a3a3c; }
 body.dark .help-group h3 { color: #6e9bff; }
+
+/* ---------- Full screen button ---------- */
+#fullscreen-button {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  right: calc(62px + env(safe-area-inset-right)); /* just left of the search button */
+  width: 40px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #1d1d1f;
+  background: rgba(255, 255, 255, 0.92);
+  border: none;
+  border-radius: 11px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+#fullscreen-button:hover, #search-button:hover { background: #fff; }
+#fullscreen-button .fs-exit { display: none; }
+#fullscreen-button.on .fs-enter { display: none; }
+#fullscreen-button.on .fs-exit { display: block; }
+body.dark #fullscreen-button { background: rgba(44, 44, 46, 0.92); color: #f2f2f7; }
+@media (max-width: 600px) {
+  body:has(#search.open) #fullscreen-button { display: none; }
+}

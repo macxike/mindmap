@@ -64,6 +64,7 @@ const GROUPS: { title: string; col: 0 | 1; items: [string, string[][]][] }[] = [
       ['Leave focus', [['Esc']]],
       ['Export map file', [[MOD, 'S']]],
       ['Open a file', [[MOD, 'O']]],
+      ['Full screen', [['~button at top right'], ['F11']]],
       ['This cheat sheet', [['?']]],
     ],
   },
