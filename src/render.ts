@@ -45,6 +45,8 @@ export interface Overlay {
   /** While picking the far end of a new connection: line from this node to the pointer. */
   connectFrom?: { id: string; x: number; y: number } | null;
   theme?: Theme;
+  /** Focus mode: everything outside this set is drawn very faint. */
+  focusIds?: Set<string> | null;
 }
 
 function drawConnection(
@@ -152,7 +154,8 @@ export function drawMap(
   editingId: string | null,
   overlay: Overlay = {},
 ): void {
-  const faded = (id: string) => overlay.dragIds?.has(id) ?? false;
+  const alphaFor = (id: string) =>
+    overlay.dragIds?.has(id) ? 0.25 : overlay.focusIds && !overlay.focusIds.has(id) ? 0.12 : 1;
   const theme = overlay.theme ?? THEMES.classic;
   const down = layout.mode === 'down';
   ctx.save();
@@ -166,7 +169,7 @@ export function drawMap(
   for (const ln of layout.nodes) {
     if (!ln.parent) continue;
     const p = ln.parent;
-    ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
+    ctx.globalAlpha = alphaFor(ln.node.id);
     ctx.strokeStyle = branchColor(ln, theme);
     ctx.lineWidth = Math.max(1.5, 5 - ln.depth);
     ctx.lineCap = 'round';
@@ -211,7 +214,7 @@ export function drawMap(
     const shape = shapeFor(ln);
     const radius =
       shape === 'pill' ? ln.h / 2 : shape === 'rect' ? 3 : ln.depth === 0 ? 16 : 10;
-    ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
+    ctx.globalAlpha = alphaFor(ln.node.id);
     const isMatch = overlay.matches?.has(ln.node.id);
     const matchFill = overlay.currentMatch === ln.node.id ? theme.highlightCurrent : isMatch ? theme.highlight : null;
 

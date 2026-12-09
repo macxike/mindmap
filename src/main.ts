@@ -15,6 +15,7 @@
 //   Ctrl/⌘ + F     search
 //   Ctrl/⌘ + D     make a task / tick it off
 //   Ctrl/⌘ + I     show the details panel (note, link, image, connections)
+//   Ctrl/⌘ + Shift + L   outline view      Ctrl/⌘ + Shift + F   focus on the selected branch
 
 import './style.css';
 import {
@@ -24,6 +25,7 @@ import {
 } from './model';
 import { iconRects, IMAGE_GAP } from './layout';
 import { THEMES, themeFor } from './theme';
+import { importForeign, toMarkdown, toOPML, toPDF, toPNG } from './io';
 import type { LayoutMode, NodeLook, Shape, TextSize, ThemeName } from './model';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
 import { drawMap, hitTest, setImageLoadHandler, type Camera, type Overlay } from './render';
@@ -92,6 +94,7 @@ function resize(): void {
 function draw(): void {
   const { w, h } = viewSize();
   overlay.connections = map.connections;
+  overlay.focusIds = focusRootId && find(map, focusRootId) ? focusSet(focusRootId) : null;
   const theme = themeFor(map.theme);
   if (overlay.theme !== theme) {
     overlay.theme = theme;
@@ -134,6 +137,7 @@ function refresh(): void {
   if (selectedId && !layout.byId.has(selectedId)) selectedId = map.root.id;
   draw();
   updateToolbar();
+  if (outlineOpen() && !outlinePanel.contains(document.activeElement)) renderOutline();
 }
 
 function screenToWorld(sx: number, sy: number): { x: number; y: number } {
@@ -276,7 +280,9 @@ editor.addEventListener('blur', () => {
 
 // ---------- Commands ----------
 
-type Command = 'child' | 'sibling' | 'delete' | 'edit' | 'fold' | 'undo' | 'redo' | 'fit' | 'task' | 'details';
+type Command =
+  | 'child' | 'sibling' | 'delete' | 'edit' | 'fold' | 'undo' | 'redo' | 'fit' | 'task' | 'details'
+  | 'outline' | 'focus';
 
 function command(cmd: Command): void {
   if (editingId && cmd !== 'undo' && cmd !== 'redo') stopEditing();
@@ -326,6 +332,12 @@ function command(cmd: Command): void {
     }
     case 'details':
       toggleDetails();
+      break;
+    case 'outline':
+      toggleOutline();
+      break;
+    case 'focus':
+      toggleFocus();
       break;
     case 'fit':
       fitToScreen();
@@ -409,8 +421,16 @@ window.addEventListener('keydown', (e) => {
   } else if (mod && e.key.toLowerCase() === 'i') {
     e.preventDefault();
     command('details');
+  } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    command('focus');
+  } else if (mod && e.shiftKey && e.key.toLowerCase() === 'l') {
+    e.preventDefault();
+    command('outline');
   } else if (e.key === 'Escape' && connectFrom) {
     endConnect();
+  } else if (e.key === 'Escape' && focusRootId) {
+    toggleFocus();
   } else if (mod && e.key === '0') {
     e.preventDefault();
     command('fit');
@@ -696,6 +716,9 @@ function updateToolbar(): void {
   set('undo', undoStack.length > 0);
   set('redo', redoStack.length > 0);
   set('task', !!sel);
+  toolbar.querySelector('[data-cmd=focus]')?.classList.toggle('on', !!focusRootId);
+  toolbar.querySelector('[data-cmd=outline]')?.classList.toggle('on', outlineOpen());
+  if (outlineOpen()) markOutlineSelection();
   renderDetails();
 }
 
@@ -729,6 +752,7 @@ function showMap(id: string, m: MindMap): void {
   if (saveTimer !== undefined) saveNow();
   mapId = id;
   map = m;
+  focusRootId = null;
   selectedId = map.root.id;
   undoStack.length = 0;
   redoStack.length = 0;
@@ -794,12 +818,31 @@ function fileName(): string {
   return base + FILE_EXTENSION;
 }
 
-async function exportMap(): Promise<void> {
+type ExportFormat = 'mindmap' | 'png' | 'pdf' | 'md' | 'opml';
+
+async function exportMap(format: ExportFormat = 'mindmap'): Promise<void> {
   if (editingId) stopEditing();
-  const name = fileName();
-  const blob = new Blob([toFileText(map)], { type: 'application/json' });
+  const base = fileName().slice(0, -FILE_EXTENSION.length);
+  let blob: Blob;
+  let name: string;
+  try {
+    switch (format) {
+      case 'png': blob = await toPNG(map); name = `${base}.png`; break;
+      case 'pdf': blob = await toPDF(map); name = `${base}.pdf`; break;
+      case 'md': blob = new Blob([toMarkdown(map)], { type: 'text/markdown' }); name = `${base}.md`; break;
+      case 'opml': blob = new Blob([toOPML(map)], { type: 'text/x-opml' }); name = `${base}.opml`; break;
+      default: blob = new Blob([toFileText(map)], { type: 'application/json' }); name = fileName();
+    }
+  } catch (err) {
+    alertBar((err as Error).message);
+    return;
+  }
+  await saveFile(blob, name);
+}
+
+async function saveFile(blob: Blob, name: string): Promise<void> {
   // On iPhone/iPad the share sheet is the way to "Save to Files", AirDrop, etc.
-  const file = new File([blob], name, { type: 'application/json' });
+  const file = new File([blob], name, { type: blob.type });
   const touch = matchMedia('(pointer: coarse)').matches;
   if (touch && navigator.canShare?.({ files: [file] })) {
     try {
@@ -823,7 +866,8 @@ fileInput.addEventListener('change', async () => {
   fileInput.value = '';
   if (!file) return;
   try {
-    const m = fromFileText(await file.text());
+    const text = await file.text();
+    const m = importForeign(file.name, text) ?? fromFileText(text);
     showMap(newMapId(), m); // imports become a new map, never overwrite
     closePanel();
     alertBar(`Opened "${m.root.text || 'Untitled'}".`);
@@ -837,14 +881,17 @@ document.getElementById('maps-button')!.addEventListener('click', () =>
 );
 document.getElementById('panel-close')!.addEventListener('click', closePanel);
 document.getElementById('new-map')!.addEventListener('click', newMap);
-document.getElementById('export-map')!.addEventListener('click', () => void exportMap());
+document.getElementById('export-row')!.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (b?.dataset.format) void exportMap(b.dataset.format as ExportFormat);
+});
 document.getElementById('import-map')!.addEventListener('click', () => fileInput.click());
 
 // Ctrl/⌘+S exports, Ctrl/⌘+O imports, Ctrl/⌘+N would open a browser window so we leave it.
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || editingId) return;
   const k = e.key.toLowerCase();
-  if (k === 'f') {
+  if (k === 'f' && !e.shiftKey) {
     e.preventDefault();
     openSearch();
   } else if (k === 's') {
@@ -1314,6 +1361,218 @@ mLayout.addEventListener('click', (e) => {
   fitToScreen();
   renderMapSettings();
 });
+
+// ---------- Focus mode ----------
+
+let focusRootId: string | null = null;
+
+/** The focused branch plus the path back to the root stay fully visible. */
+function focusSet(id: string): Set<string> {
+  const ids = subtreeIds(id);
+  for (const a of ancestors(map, id)) ids.add(a.id);
+  return ids;
+}
+
+function toggleFocus(): void {
+  if (focusRootId) {
+    focusRootId = null;
+    draw();
+    updateToolbar();
+    return;
+  }
+  if (!selectedId || selectedId === map.root.id) {
+    alertBar('Select a branch to focus on.');
+    return;
+  }
+  focusRootId = selectedId;
+  // Zoom to the focused branch.
+  const ids = subtreeIds(selectedId);
+  const nodes = layout.nodes.filter((n) => ids.has(n.node.id));
+  const { w, h } = viewSize();
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const ln of nodes) {
+    minX = Math.min(minX, ln.x - ln.w / 2);
+    maxX = Math.max(maxX, ln.x + ln.w / 2);
+    minY = Math.min(minY, ln.y - ln.h / 2);
+    maxY = Math.max(maxY, ln.y + ln.h / 2);
+  }
+  cam.scale = clampScale(Math.min(1.4, (w - 160) / (maxX - minX), (h - 200) / (maxY - minY)));
+  cam.x = (minX + maxX) / 2;
+  cam.y = (minY + maxY) / 2;
+  draw();
+  updateToolbar();
+}
+
+// ---------- Outline view ----------
+// The same map as an indented list. Enter adds a row, Tab / Shift+Tab indent
+// and outdent, Backspace on an empty row deletes it, arrows move between rows.
+
+const outlinePanel = document.getElementById('outline')!;
+const outlineList = document.getElementById('outline-list')!;
+let outlineCheckpointed = false;
+
+function outlineOpen(): boolean {
+  return outlinePanel.classList.contains('open');
+}
+
+function toggleOutline(): void {
+  if (outlineOpen()) {
+    outlinePanel.classList.remove('open');
+    document.body.classList.remove('outline-open');
+  } else {
+    if (editingId) stopEditing();
+    outlinePanel.classList.add('open');
+    document.body.classList.add('outline-open');
+    renderOutline();
+    focusOutlineRow(selectedId ?? map.root.id);
+  }
+  updateToolbar();
+}
+
+function outlineRows(): HTMLInputElement[] {
+  return Array.from(outlineList.querySelectorAll<HTMLInputElement>('input.o-text'));
+}
+
+function focusOutlineRow(id: string, caret: 'end' | 'all' = 'end'): void {
+  const input = outlineList.querySelector<HTMLInputElement>(`input[data-id="${id}"]`);
+  if (!input) return;
+  input.focus();
+  if (caret === 'all') input.select();
+  else input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function markOutlineSelection(): void {
+  outlineList.querySelectorAll('.o-row').forEach((r) =>
+    r.classList.toggle('sel', (r as HTMLElement).dataset.id === selectedId),
+  );
+}
+
+function renderOutline(): void {
+  outlineList.textContent = '';
+  const walk = (n: MapNode, depth: number) => {
+    const row = document.createElement('div');
+    row.className = 'o-row' + (depth === 0 ? ' o-root' : '');
+    row.dataset.id = n.id;
+    row.style.paddingLeft = `${8 + depth * 20}px`;
+    const fold = document.createElement('button');
+    fold.className = 'o-fold';
+    fold.tabIndex = -1;
+    if (n.children.length) {
+      fold.textContent = n.collapsed ? '▸' : '▾';
+      fold.addEventListener('click', () => {
+        checkpoint();
+        n.collapsed = !n.collapsed;
+        refresh();
+        renderOutline();
+      });
+    } else fold.textContent = '•';
+    const input = document.createElement('input');
+    input.className = 'o-text';
+    input.value = n.text;
+    input.dataset.id = n.id;
+    input.placeholder = depth === 0 ? 'Central idea' : '';
+    if (n.task === 'done') input.classList.add('done');
+    row.append(fold, input);
+    if (n.task) {
+      const box = document.createElement('span');
+      box.className = 'o-task';
+      box.textContent = n.task === 'done' ? '☑' : '☐';
+      row.insertBefore(box, input);
+    }
+    outlineList.append(row);
+    if (!n.collapsed) n.children.forEach((c) => walk(c, depth + 1));
+  };
+  walk(map.root, 0);
+  markOutlineSelection();
+}
+
+outlineList.addEventListener('focusin', (e) => {
+  const input = e.target as HTMLInputElement;
+  if (!input.dataset.id) return;
+  outlineCheckpointed = false;
+  selectedId = input.dataset.id;
+  const ln = layout.byId.get(selectedId);
+  if (ln) ensureVisible(ln);
+  draw();
+  updateToolbar();
+});
+
+outlineList.addEventListener('input', (e) => {
+  const input = e.target as HTMLInputElement;
+  const found = input.dataset.id ? find(map, input.dataset.id) : null;
+  if (!found) return;
+  if (!outlineCheckpointed) {
+    checkpoint();
+    outlineCheckpointed = true;
+  }
+  found.node.text = input.value;
+  scheduleSave();
+  layout = computeLayout(map, ctx);
+  draw();
+});
+
+outlineList.addEventListener('keydown', (e) => {
+  const input = e.target as HTMLInputElement;
+  const id = input.dataset.id;
+  if (!id) return;
+  e.stopPropagation();
+  const mod = e.ctrlKey || e.metaKey;
+  const found = find(map, id);
+  if (!found) return;
+  const rows = outlineRows();
+  const idx = rows.indexOf(input);
+  const structural = (fn: () => string | null | undefined, caret: 'end' | 'all' = 'end') => {
+    e.preventDefault();
+    checkpoint();
+    const focusId = fn();
+    if (!focusId) {
+      undoStack.pop();
+      return;
+    }
+    selectedId = focusId;
+    refresh();
+    renderOutline();
+    focusOutlineRow(focusId, caret);
+  };
+  if (mod && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    input.blur();
+    command(e.shiftKey ? 'redo' : 'undo');
+    renderOutline();
+    if (selectedId) focusOutlineRow(selectedId);
+  } else if (e.key === 'Enter') {
+    structural(() => (found.parent ? addSibling(map, id) : addChild(map, id))?.id);
+  } else if (e.key === 'Tab' && !e.shiftKey) {
+    // Indent: become the last child of the row above (the previous sibling).
+    structural(() => {
+      if (!found.parent) return null;
+      const sibs = found.parent.children;
+      const prev = sibs[sibs.indexOf(found.node) - 1];
+      return prev && moveNode(map, id, prev.id, 'child') ? id : null;
+    });
+  } else if (e.key === 'Tab' && e.shiftKey) {
+    // Outdent: move after the parent.
+    structural(() =>
+      found.parent && found.parent !== map.root && moveNode(map, id, found.parent.id, 'after') ? id : null,
+    );
+  } else if (e.key === 'Backspace' && input.value === '' && found.parent) {
+    const prevId = rows[idx - 1]?.dataset.id ?? found.parent.id;
+    structural(() => {
+      remove(map, id);
+      return prevId;
+    });
+  } else if (e.key === 'ArrowUp' && idx > 0) {
+    e.preventDefault();
+    rows[idx - 1].focus();
+  } else if (e.key === 'ArrowDown' && idx < rows.length - 1) {
+    e.preventDefault();
+    rows[idx + 1].focus();
+  } else if (e.key === 'Escape') {
+    input.blur();
+  }
+});
+
+document.getElementById('outline-close')!.addEventListener('click', toggleOutline);
 
 // ---------- Start: reopen the last map, or start a fresh one ----------
 

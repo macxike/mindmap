@@ -24,8 +24,15 @@
       </div>
       <div class="panel-actions">
         <button id="new-map">＋ New map</button>
-        <button id="import-map" title="Open a map file (Ctrl/⌘+O)">Open file…</button>
-        <button id="export-map" title="Save this map as a file (Ctrl/⌘+S)">Export…</button>
+        <button id="import-map" title="Open a map, Markdown, OPML or FreeMind file (Ctrl/⌘+O)">Open file…</button>
+      </div>
+      <label class="d-label">Export this map</label>
+      <div id="export-row" class="panel-actions">
+        <button data-format="mindmap" title="Map file for this app (Ctrl/⌘+S)">Map file</button>
+        <button data-format="png">PNG</button>
+        <button data-format="pdf">PDF</button>
+        <button data-format="md">Markdown</button>
+        <button data-format="opml">OPML</button>
       </div>
       <label class="d-label">This map's theme</label>
       <div id="m-theme" class="themes"></div>
@@ -45,6 +52,14 @@
       <span id="search-count"></span>
       <button id="search-close" title="Close (Esc)">✕</button>
     </div>
+    <aside id="outline">
+      <div class="panel-head">
+        <strong>Outline</strong>
+        <button id="outline-close" title="Close (Ctrl/⌘+Shift+L)">✕</button>
+      </div>
+      <p class="panel-note">Enter adds a row · Tab / Shift+Tab indent · Backspace on an empty row deletes it</p>
+      <div id="outline-list"></div>
+    </aside>
     <aside id="details">
       <div class="panel-head">
         <strong id="d-title"></strong>
@@ -94,7 +109,7 @@
       <button id="d-connect">Connect to another node…</button>
     </aside>
     <div id="connect-hint">Click the node to connect to <button id="connect-cancel">Cancel</button></div>
-    <input id="file-input" type="file" accept=".json,application/json" hidden />
+    <input id="file-input" type="file" accept=".json,.md,.markdown,.txt,.opml,.mm,.xml,application/json,text/markdown,text/plain,text/x-opml,text/xml" hidden />
     <div id="notice"></div>
     <div id="toolbar">
       <button data-cmd="child" title="Add child (Tab)">＋ Child</button>
@@ -103,6 +118,8 @@
       <button data-cmd="fold" title="Fold / unfold (.)">Fold</button>
       <button data-cmd="task" title="Make a task / tick it off (Ctrl/⌘+D)">Task</button>
       <button data-cmd="details" title="Note, link, image, connections (Ctrl/⌘+I)">Details</button>
+      <button data-cmd="outline" title="Outline view (Ctrl/⌘+Shift+L)">Outline</button>
+      <button data-cmd="focus" title="Focus on this branch (Ctrl/⌘+Shift+F)">Focus</button>
       <button data-cmd="delete" title="Delete (Delete)">Delete</button>
       <span class="sep"></span>
       <button data-cmd="undo" title="Undo (Ctrl/⌘+Z)">Undo</button>

@@ -45,6 +45,10 @@ Safari keep separate lists, so use Export / Open file to move maps between them.
 | Connect two nodes | | Details → Connect to another node…, then click the other node |
 | Node color, shape, bold/italic, size | | Details → Style |
 | Map theme (Classic, Dark, Pastel, Mono) and layout (both sides, right, top-down) | | ☰ Maps |
+| Outline view (edit as an indented list) | Ctrl/⌘+Shift+L | Outline |
+| Focus on one branch | Ctrl/⌘+Shift+F (Esc to leave) | Focus |
+| Export PNG, PDF, Markdown, OPML | | ☰ Maps → Export this map |
+| Import Markdown, OPML, FreeMind (.mm) | Ctrl/⌘+O | ☰ Maps → Open file… |
 | Fit map to screen | Ctrl/⌘+0 | Fit |
 | Pan | | Drag empty space, or two-finger scroll |
 | Zoom | | Mouse wheel, trackpad pinch, or two-finger pinch |

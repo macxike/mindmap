@@ -295,3 +295,51 @@ body.dark .map-row:hover { background: #3a3a3c; }
 body.dark #new-map, body.dark .seg button.on, body.dark #maps-panel .seg button.on, body.dark .themes button.on { background: #f2f2f7 !important; color: #1c1c1e !important; }
 body.dark #d-note, body.dark #d-link, body.dark #search-input { background: #1c1c1e; color: #f2f2f7; border-color: #48484a; }
 body.dark #search-close { color: #f2f2f7; }
+
+/* ---------- Outline view ---------- */
+#outline {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(400px, 100vw);
+  box-sizing: border-box;
+  padding: calc(16px + env(safe-area-inset-top)) 12px 90px calc(12px + env(safe-area-inset-left));
+  background: #fff;
+  box-shadow: 4px 0 30px rgba(0, 0, 0, 0.15);
+  transform: translateX(-105%);
+  transition: transform 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 9;
+}
+#outline.open { transform: none; }
+#outline .panel-head { padding: 0 4px; }
+#outline-close { border: none; background: transparent; font-size: 16px; padding: 6px 8px; border-radius: 8px; cursor: pointer; color: inherit; }
+#outline .panel-note { padding: 0 4px; }
+#outline-list { flex: 1; overflow-y: auto; }
+.o-row { display: flex; align-items: center; gap: 4px; border-radius: 8px; padding-right: 6px; }
+.o-row.sel { background: #eef3ff; }
+.o-root .o-text { font-weight: 700; font-size: 16px; }
+.o-fold { width: 22px; flex: none; border: none; background: transparent; color: #86868b; font-size: 12px; cursor: pointer; padding: 0; }
+.o-task { color: #86868b; font-size: 14px; }
+.o-text {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: 15px -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: inherit;
+  padding: 7px 2px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.o-text.done { text-decoration: line-through; color: #86868b; }
+body.outline-open #maps-button { visibility: hidden; }
+#toolbar button.on { background: #1d1d1f; color: #fff; }
+body.dark #toolbar button.on { background: #f2f2f7; color: #1c1c1e; }
+body.dark #outline { background: #2c2c2e; color: #f2f2f7; }
+body.dark .o-row.sel { background: #1f3260; }
+#export-row button { padding: 6px 9px; }
