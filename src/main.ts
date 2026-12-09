@@ -15,9 +15,11 @@
 //   Ctrl/⌘ + F     search
 //   Ctrl/⌘ + D     make a task / tick it off
 //   Ctrl/⌘ + I     show the details panel (note, link, image, connections)
+//   ?              keyboard shortcut cheat sheet
 //   Ctrl/⌘ + Shift + L   outline view      Ctrl/⌘ + Shift + F   focus on the selected branch
 
 import './style.css';
+import './help';
 import {
   addChild, addSibling, ancestors, clone, cloneWithNewIds, createMap, find, fromOutline,
   insertChildren, moveNode, remove, toOutline, type DropMode, type MapNode, type MindMap, type Side,
