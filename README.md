@@ -14,6 +14,16 @@ npm run dev
 
 Then open the address it prints (usually http://localhost:5173).
 
+## Install on iPhone / iPad / PC
+
+The app is published at **https://macxike.github.io/mindmap/** every time `main` changes.
+
+- **iPhone / iPad:** open that link in Safari, tap the Share button, then **Add to Home Screen**.
+- **Windows:** open it in Edge or Chrome and click the install icon in the address bar.
+
+After the first visit it works offline. Maps are stored per app: the home-screen app and
+Safari keep separate lists, so use Export / Open file to move maps between them.
+
 ## Using the editor
 
 | Action | Keyboard | Mouse / touch |
@@ -43,4 +53,4 @@ other device (on iPhone, Export opens the share sheet, so you can save to Files 
 1. Project setup (done)
 2. Map editor core: nodes, keyboard shortcuts, inline editing, pan/zoom, auto layout (done)
 3. Save/open: autosave plus file export/import (done)
-4. iOS: touch controls, free hosting, Add to Home Screen
+4. iOS: touch controls, free hosting, Add to Home Screen (done)

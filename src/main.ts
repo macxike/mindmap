@@ -663,6 +663,24 @@ window.addEventListener('keydown', (e) => {
 // ---------- Start: reopen the last map, or start a fresh one ----------
 
 requestPersistence();
+
+// Offline support (only in the built app, so it never caches the dev server).
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+}
+
+// When the on-screen keyboard opens (iPhone/iPad), keep the node being
+// edited in the part of the screen that's still visible.
+window.visualViewport?.addEventListener('resize', () => {
+  const vv = window.visualViewport!;
+  if (!editingId) return;
+  const ln = layout.byId.get(editingId);
+  if (!ln) return;
+  const { h } = viewSize();
+  const targetY = vv.offsetTop + vv.height / 2;
+  cam.y = ln.y - (targetY - h / 2) / cam.scale;
+  draw();
+});
 {
   const last = lastMapId() ?? listMaps()[0]?.id;
   const saved = last ? loadMap(last) : null;
