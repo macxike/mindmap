@@ -16,12 +16,17 @@ import './style.css';
 import { addChild, addSibling, clone, createMap, find, remove, type MindMap } from './model';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
 import { drawMap, hitTest, type Camera } from './render';
+import {
+  deleteMap, FILE_EXTENSION, fromFileText, lastMapId, listMaps, loadMap, newMapId,
+  requestPersistence, saveMap, toFileText,
+} from './storage';
 
 const canvas = document.getElementById('board') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const editor = document.getElementById('editor') as HTMLTextAreaElement;
 
 let map: MindMap = createMap();
+let mapId = newMapId();
 let layout: Layout;
 let selectedId: string | null = map.root.id;
 let editingId: string | null = null;
@@ -78,7 +83,34 @@ function draw(): void {
   positionEditor();
 }
 
+// ---------- Autosave ----------
+
+let saveTimer: number | undefined;
+let saveFailed = false;
+
+function scheduleSave(): void {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(saveNow, 300);
+}
+
+function saveNow(): void {
+  window.clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const ok = saveMap(mapId, map);
+  if (!ok && !saveFailed) {
+    alertBar('Could not save: this device\'s storage is full. Export your maps to files.');
+  }
+  saveFailed = !ok;
+}
+
+// Save right away if the page is being closed or hidden (e.g. app switched on iOS).
+window.addEventListener('pagehide', () => saveTimer !== undefined && saveNow());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer !== undefined) saveNow();
+});
+
 function refresh(): void {
+  scheduleSave();
   layout = computeLayout(map, ctx);
   if (selectedId && !layout.byId.has(selectedId)) selectedId = map.root.id;
   draw();
@@ -195,6 +227,7 @@ editor.addEventListener('input', () => {
   if (!editingId) return;
   const found = find(map, editingId);
   if (found) found.node.text = editor.value;
+  scheduleSave();
   layout = computeLayout(map, ctx);
   draw();
 });
@@ -482,8 +515,164 @@ window.addEventListener('resize', resize);
   get map() { return map; },
   get layout() { return layout; },
   get selectedId() { return selectedId; },
+  get mapId() { return mapId; },
   cam,
 };
+// ---------- Maps panel: switch, create, delete, export, import ----------
+
+const panel = document.getElementById('maps-panel')!;
+const mapList = document.getElementById('map-list')!;
+const fileInput = document.getElementById('file-input') as HTMLInputElement;
+const notice = document.getElementById('notice')!;
+
+function alertBar(text: string): void {
+  notice.textContent = text;
+  notice.style.display = 'block';
+  window.setTimeout(() => (notice.style.display = 'none'), 4000);
+}
+
+/** Replaces the open map. Saves the current one first. */
+function showMap(id: string, m: MindMap): void {
+  if (editingId) stopEditing();
+  if (saveTimer !== undefined) saveNow();
+  mapId = id;
+  map = m;
+  selectedId = map.root.id;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  refresh();
+  fitToScreen();
+}
+
+function newMap(): void {
+  showMap(newMapId(), createMap());
+  closePanel();
+  startEditing(map.root.id);
+}
+
+function renderPanel(): void {
+  mapList.textContent = '';
+  for (const info of listMaps()) {
+    const row = document.createElement('div');
+    row.className = 'map-row' + (info.id === mapId ? ' current' : '');
+    const open = document.createElement('button');
+    open.className = 'map-open';
+    open.innerHTML = '<span class="map-title"></span><span class="map-date"></span>';
+    open.querySelector('.map-title')!.textContent = info.title;
+    open.querySelector('.map-date')!.textContent = new Date(info.updated).toLocaleString();
+    open.addEventListener('click', () => {
+      const m = loadMap(info.id);
+      if (m) showMap(info.id, m);
+      closePanel();
+    });
+    const del = document.createElement('button');
+    del.className = 'map-delete';
+    del.textContent = 'Delete';
+    del.title = 'Delete this map';
+    del.addEventListener('click', () => {
+      if (!confirm(`Delete "${info.title}"? This can't be undone.`)) return;
+      deleteMap(info.id);
+      if (info.id === mapId) {
+        const next = listMaps()[0];
+        const m = next && loadMap(next.id);
+        if (next && m) showMap(next.id, m);
+        else showMap(newMapId(), createMap());
+      }
+      renderPanel();
+    });
+    row.append(open, del);
+    mapList.append(row);
+  }
+}
+
+function openPanel(): void {
+  if (editingId) stopEditing();
+  if (saveTimer !== undefined) saveNow();
+  renderPanel();
+  panel.classList.add('open');
+}
+
+function closePanel(): void {
+  panel.classList.remove('open');
+}
+
+function fileName(): string {
+  const base = (map.root.text.trim() || 'Untitled').replace(/[\\/:*?"<>|\n\r]+/g, ' ').slice(0, 80);
+  return base + FILE_EXTENSION;
+}
+
+async function exportMap(): Promise<void> {
+  if (editingId) stopEditing();
+  const name = fileName();
+  const blob = new Blob([toFileText(map)], { type: 'application/json' });
+  // On iPhone/iPad the share sheet is the way to "Save to Files", AirDrop, etc.
+  const file = new File([blob], name, { type: 'application/json' });
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      return;
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file) return;
+  try {
+    const m = fromFileText(await file.text());
+    showMap(newMapId(), m); // imports become a new map, never overwrite
+    closePanel();
+    alertBar(`Opened "${m.root.text || 'Untitled'}".`);
+  } catch (err) {
+    alertBar((err as Error).message);
+  }
+});
+
+document.getElementById('maps-button')!.addEventListener('click', () =>
+  panel.classList.contains('open') ? closePanel() : openPanel(),
+);
+document.getElementById('panel-close')!.addEventListener('click', closePanel);
+document.getElementById('new-map')!.addEventListener('click', newMap);
+document.getElementById('export-map')!.addEventListener('click', () => void exportMap());
+document.getElementById('import-map')!.addEventListener('click', () => fileInput.click());
+
+// Ctrl/⌘+S exports, Ctrl/⌘+O imports, Ctrl/⌘+N would open a browser window so we leave it.
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || editingId) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') {
+    e.preventDefault();
+    void exportMap();
+  } else if (k === 'o') {
+    e.preventDefault();
+    fileInput.click();
+  }
+});
+
+// ---------- Start: reopen the last map, or start a fresh one ----------
+
+requestPersistence();
+{
+  const last = lastMapId() ?? listMaps()[0]?.id;
+  const saved = last ? loadMap(last) : null;
+  if (last && saved) {
+    mapId = last;
+    map = saved;
+    selectedId = map.root.id;
+  }
+}
 layout = computeLayout(map, ctx);
 resize();
 updateToolbar();
+if (layout.nodes.length > 1) fitToScreen();

@@ -10,6 +10,22 @@
   <body>
     <canvas id="board" tabindex="0"></canvas>
     <textarea id="editor" spellcheck="false" autocapitalize="sentences"></textarea>
+    <button id="maps-button" title="Your maps">☰ Maps</button>
+    <div id="maps-panel">
+      <div class="panel-head">
+        <strong>Your maps</strong>
+        <button id="panel-close" title="Close">✕</button>
+      </div>
+      <div class="panel-actions">
+        <button id="new-map">＋ New map</button>
+        <button id="import-map" title="Open a map file (Ctrl/⌘+O)">Open file…</button>
+        <button id="export-map" title="Save this map as a file (Ctrl/⌘+S)">Export…</button>
+      </div>
+      <div id="map-list"></div>
+      <p class="panel-note">Maps save automatically on this device. Export a file to back up or move a map to another device.</p>
+    </div>
+    <input id="file-input" type="file" accept=".json,application/json" hidden />
+    <div id="notice"></div>
     <div id="toolbar">
       <button data-cmd="child" title="Add child (Tab)">＋ Child</button>
       <button data-cmd="sibling" title="Add sibling (Enter)">＋ Sibling</button>

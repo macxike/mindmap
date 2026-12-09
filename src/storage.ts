@@ -1,0 +1,130 @@
+// Saves maps in the browser's localStorage, so they survive reloads and work
+// offline. Each map is stored under its own key; a small index lists them.
+
+import type { MindMap } from './model';
+
+const INDEX_KEY = 'mindmap:index';
+const MAP_PREFIX = 'mindmap:map:';
+const LAST_KEY = 'mindmap:last';
+
+export interface MapInfo {
+  id: string;
+  title: string;
+  updated: number; // ms since epoch
+}
+
+export interface StoredMap {
+  id: string;
+  map: MindMap;
+}
+
+function readIndex(): MapInfo[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(INDEX_KEY) || '[]') as MapInfo[];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIndex(list: MapInfo[]): void {
+  localStorage.setItem(INDEX_KEY, JSON.stringify(list));
+}
+
+/** All saved maps, most recently changed first. */
+export function listMaps(): MapInfo[] {
+  return readIndex().sort((a, b) => b.updated - a.updated);
+}
+
+export function loadMap(id: string): MindMap | null {
+  try {
+    const raw = localStorage.getItem(MAP_PREFIX + id);
+    return raw ? validate(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves a map. Returns false if storage is full or unavailable. */
+export function saveMap(id: string, map: MindMap): boolean {
+  try {
+    localStorage.setItem(MAP_PREFIX + id, JSON.stringify(map));
+    const list = readIndex().filter((m) => m.id !== id);
+    list.push({ id, title: map.root.text.trim() || 'Untitled', updated: Date.now() });
+    writeIndex(list);
+    localStorage.setItem(LAST_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function deleteMap(id: string): void {
+  localStorage.removeItem(MAP_PREFIX + id);
+  writeIndex(readIndex().filter((m) => m.id !== id));
+  if (localStorage.getItem(LAST_KEY) === id) localStorage.removeItem(LAST_KEY);
+}
+
+export function lastMapId(): string | null {
+  return localStorage.getItem(LAST_KEY);
+}
+
+export function newMapId(): string {
+  return `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** Asks the browser not to clear our storage under storage pressure. */
+export function requestPersistence(): void {
+  navigator.storage?.persist?.().catch(() => undefined);
+}
+
+// ---------- Files ----------
+
+const FILE_FORMAT = 'mindmap';
+const FILE_VERSION = 1;
+export const FILE_EXTENSION = '.mindmap.json';
+
+export function toFileText(map: MindMap): string {
+  return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, map }, null, 2);
+}
+
+/** Parses a map file. Throws an Error with a readable message if it isn't one. */
+export function fromFileText(text: string): MindMap {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('That file is not a mind map (it is not valid JSON).');
+  }
+  const wrapped = data as { format?: string; map?: unknown };
+  const map = validate(wrapped && wrapped.format === FILE_FORMAT ? wrapped.map : data);
+  if (!map) throw new Error('That file is not a mind map.');
+  return map;
+}
+
+/** Checks the shape of untrusted map data and returns a clean copy, or null. */
+function validate(data: unknown): MindMap | null {
+  const seen = new Set<string>();
+  const node = (n: unknown, depth: number): MindMap['root'] | null => {
+    if (!n || typeof n !== 'object' || depth > 200) return null;
+    const o = n as Record<string, unknown>;
+    if (typeof o.id !== 'string' || typeof o.text !== 'string' || !Array.isArray(o.children)) {
+      return null;
+    }
+    let id = o.id;
+    while (seen.has(id)) id += '_';
+    seen.add(id);
+    const children = [];
+    for (const c of o.children) {
+      const v = node(c, depth + 1);
+      if (!v) return null;
+      children.push(v);
+    }
+    const out: MindMap['root'] = { id, text: o.text, children };
+    if (o.collapsed === true) out.collapsed = true;
+    if (o.side === 1 || o.side === -1) out.side = o.side;
+    return out;
+  };
+  const root = node((data as { root?: unknown } | null)?.root, 0);
+  return root ? { root } : null;
+}

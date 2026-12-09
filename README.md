@@ -30,11 +30,17 @@ Then open the address it prints (usually http://localhost:5173).
 | Pan | | Drag empty space, or two-finger scroll |
 | Zoom | | Mouse wheel, trackpad pinch, or two-finger pinch |
 
-Maps aren't saved yet: that's step 3.
+| Export map to a file | Ctrl/⌘+S | ☰ Maps → Export… |
+| Open a map file | Ctrl/⌘+O | ☰ Maps → Open file… |
+
+Maps save automatically in the browser on each device, and the last map reopens on launch.
+Use **☰ Maps** to switch between maps, start a new one, or delete one. To back up a map or
+move it between your PC and iPhone, export it as a `.mindmap.json` file and open it on the
+other device (on iPhone, Export opens the share sheet, so you can save to Files or AirDrop it).
 
 ## Roadmap
 
 1. Project setup (done)
 2. Map editor core: nodes, keyboard shortcuts, inline editing, pan/zoom, auto layout (done)
-3. Save/open: autosave plus file export/import
+3. Save/open: autosave plus file export/import (done)
 4. iOS: touch controls, free hosting, Add to Home Screen
