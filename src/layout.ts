@@ -1,8 +1,11 @@
-// Automatic layout: the root sits at (0, 0). Its children fan out to the
-// right or left (by their `side`), and every subtree is stacked vertically
-// and centered on its parent, like MindNode's default layout.
+// Automatic layout. The root sits at (0, 0). In the default "both" mode its
+// children fan out to the right or left (by their `side`) and every subtree
+// is stacked vertically and centered on its parent, like MindNode. "right"
+// puts every branch on the right; "down" grows the tree downward.
 
-import { taskProgress, type MapNode, type MindMap, type Side } from './model';
+import {
+  taskProgress, type LayoutMode, type MapNode, type MindMap, type Shape, type Side,
+} from './model';
 
 export const FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 export const LINE_HEIGHT = 1.3;
@@ -10,21 +13,43 @@ const H_GAP = 48; // horizontal gap between a parent and its children
 const V_GAP = 14; // vertical gap between sibling subtrees
 const MAX_TEXT_WIDTH = 240;
 
+const V_GAP_DOWN = 56; // vertical gap between levels in "down" mode
+const H_GAP_DOWN = 18; // horizontal gap between sibling subtrees in "down" mode
+
 export interface NodeStyle {
   fontSize: number;
   fontWeight: number;
+  italic?: boolean;
   padX: number;
   padY: number;
 }
 
-export function styleFor(depth: number): NodeStyle {
-  if (depth === 0) return { fontSize: 22, fontWeight: 700, padX: 22, padY: 14 };
-  if (depth === 1) return { fontSize: 17, fontWeight: 600, padX: 14, padY: 9 };
-  return { fontSize: 15, fontWeight: 400, padX: 10, padY: 6 };
+const SIZE_SCALE = { s: 0.85, m: 1, l: 1.25, xl: 1.55 } as const;
+
+export function styleFor(depth: number, node?: MapNode): NodeStyle {
+  const base =
+    depth === 0 ? { fontSize: 22, fontWeight: 700, padX: 22, padY: 14 }
+    : depth === 1 ? { fontSize: 17, fontWeight: 600, padX: 14, padY: 9 }
+    : { fontSize: 15, fontWeight: 400, padX: 10, padY: 6 };
+  const look = node?.style;
+  if (!look) return base;
+  const k = SIZE_SCALE[look.size ?? 'm'];
+  return {
+    fontSize: Math.round(base.fontSize * k),
+    fontWeight: look.bold ? 700 : base.fontWeight,
+    italic: look.italic,
+    padX: Math.round(base.padX * Math.sqrt(k)),
+    padY: Math.round(base.padY * Math.sqrt(k)),
+  };
 }
 
 export function fontFor(style: NodeStyle): string {
-  return `${style.fontWeight} ${style.fontSize}px ${FONT_FAMILY}`;
+  return `${style.italic ? 'italic ' : ''}${style.fontWeight} ${style.fontSize}px ${FONT_FAMILY}`;
+}
+
+/** Default shape by depth when the node doesn't set one. */
+export function shapeFor(ln: { depth: number; node: MapNode }): Shape {
+  return ln.node.style?.shape ?? (ln.depth >= 3 ? 'underline' : 'rounded');
 }
 
 export const ICON = 18; // size of checkbox / note / link icons
@@ -48,6 +73,8 @@ export interface LaidOutNode {
   imgW: number;
   imgH: number;
   progress: { done: number; total: number };
+  /** Branch color set on this node or an ancestor, if any. */
+  color?: string;
   /** Center position and size, in world coordinates. */
   x: number;
   y: number;
@@ -59,6 +86,7 @@ export interface LaidOutNode {
 export interface Layout {
   nodes: LaidOutNode[];
   byId: Map<string, LaidOutNode>;
+  mode: LayoutMode;
 }
 
 /** Word-wraps text to a max width. Long words are broken by character. */
@@ -91,6 +119,7 @@ export function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: numb
 }
 
 export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layout {
+  const mode: LayoutMode = map.layout ?? 'both';
   const nodes: LaidOutNode[] = [];
   const byId = new Map<string, LaidOutNode>();
 
@@ -102,7 +131,7 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     side: Side,
     branch: number,
   ): LaidOutNode => {
-    const style = styleFor(depth);
+    const style = styleFor(depth, node);
     ctx.font = fontFor(style);
     const lines = wrap(ctx, node.text, MAX_TEXT_WIDTH);
     const textW = Math.max(...lines.map((l) => ctx.measureText(l).width), depth === 0 ? 60 : 24);
@@ -124,6 +153,7 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     const ln: LaidOutNode = {
       node, parent, depth, side, branch, style, lines, leftW, rightW, imgW, imgH, progress,
       x: 0, y: 0, w, h, subtreeH: h,
+      color: node.style?.color ?? parent?.color,
     };
     nodes.push(ln);
     byId.set(node.id, ln);
@@ -136,7 +166,7 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     const list: LaidOutNode[] = [];
     if (!ln.node.collapsed) {
       ln.node.children.forEach((child, i) => {
-        const side: Side = ln.depth === 0 ? (child.side ?? 1) : ln.side;
+        const side: Side = ln.depth === 0 ? (mode === 'both' ? (child.side ?? 1) : 1) : ln.side;
         const branch = ln.depth === 0 ? i : ln.branch;
         const c = build(child, ln, ln.depth + 1, side, branch);
         list.push(c);
@@ -168,6 +198,34 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     }
   };
 
+  if (mode === 'down') {
+    // Top-down tree: widths instead of heights.
+    const widths = new Map<LaidOutNode, number>();
+    const measureW = (ln: LaidOutNode): number => {
+      const ch = kids.get(ln)!;
+      const total = ch.reduce((s, c) => s + measureW(c), 0) + H_GAP_DOWN * Math.max(0, ch.length - 1);
+      const w = Math.max(ln.w, total);
+      widths.set(ln, w);
+      return w;
+    };
+    const placeDown = (ln: LaidOutNode): void => {
+      const ch = kids.get(ln)!;
+      const total = ch.reduce((s, c) => s + widths.get(c)!, 0) + H_GAP_DOWN * Math.max(0, ch.length - 1);
+      let left = ln.x - total / 2;
+      const rowTop = ln.y + ln.h / 2 + V_GAP_DOWN;
+      for (const c of ch) {
+        const cw = widths.get(c)!;
+        c.x = left + cw / 2;
+        c.y = rowTop + c.h / 2;
+        left += cw + H_GAP_DOWN;
+        placeDown(c);
+      }
+    };
+    measureW(rootLn);
+    placeDown(rootLn);
+    return { nodes, byId, mode };
+  }
+
   const rootKids = kids.get(rootLn)!;
   for (const side of [1, -1] as Side[]) {
     const group = rootKids.filter((c) => c.side === side);
@@ -175,7 +233,7 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     place(rootLn, group);
   }
 
-  return { nodes, byId };
+  return { nodes, byId, mode };
 }
 
 export { IMAGE_GAP };

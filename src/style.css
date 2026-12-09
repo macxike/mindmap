@@ -262,3 +262,36 @@ html, body {
   white-space: nowrap;
 }
 #connect-hint button { margin-left: 8px; border: none; border-radius: 7px; padding: 5px 10px; background: #3a3a3c; color: #fff; cursor: pointer; }
+
+/* ---------- Style controls ---------- */
+#maps-panel { overflow-y: auto; }
+#maps-panel .d-label { font-size: 12px; font-weight: 600; color: #86868b; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 6px; }
+#map-list { flex: none; }
+.seg.small button { padding: 6px 4px !important; font-size: 13px !important; }
+#maps-panel .seg button { flex: 1; background: #eef0f4; padding: 7px 6px; border-radius: 9px; }
+#maps-panel .seg button.on, .themes button.on { background: #1d1d1f !important; color: #fff !important; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.swatch { width: 24px; height: 24px; padding: 0 !important; border-radius: 50% !important; border: 2px solid transparent !important; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.1); }
+.swatch.on { border-color: #4a7cff !important; }
+.swatch.auto { background: conic-gradient(#4a7cff, #f0883e, #2fb67a, #d94f8a, #4a7cff) !important; }
+#d-color-pick { width: 28px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
+.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.themes button { display: flex; align-items: center; gap: 8px; background: #eef0f4; padding: 7px 8px; border-radius: 9px; text-align: left; }
+.tchip { display: inline-flex; gap: 2px; padding: 4px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12); }
+.tchip i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+
+/* ---------- Dark theme chrome ---------- */
+body.dark { background: #1c1c1e; color-scheme: dark; }
+body.dark #toolbar, body.dark #maps-button, body.dark #search-button { background: rgba(44, 44, 46, 0.92); box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+body.dark #toolbar button, body.dark #maps-button, body.dark #search-button { color: #f2f2f7; }
+body.dark #toolbar button:hover:not(:disabled) { background: #3a3a3c; }
+body.dark #toolbar button:disabled { color: #636366; }
+body.dark #toolbar .sep { background: #3a3a3c; }
+body.dark #maps-panel, body.dark #details, body.dark #search { background: #2c2c2e; color: #f2f2f7; }
+body.dark #maps-panel button, body.dark #details button { color: #f2f2f7; background: #3a3a3c; }
+body.dark #panel-close, body.dark #d-close, body.dark .map-open, body.dark .map-delete, body.dark .d-conn button { background: transparent !important; }
+body.dark .map-row.current { background: #1f3260; }
+body.dark .map-row:hover { background: #3a3a3c; }
+body.dark #new-map, body.dark .seg button.on, body.dark #maps-panel .seg button.on, body.dark .themes button.on { background: #f2f2f7 !important; color: #1c1c1e !important; }
+body.dark #d-note, body.dark #d-link, body.dark #search-input { background: #1c1c1e; color: #f2f2f7; border-color: #48484a; }
+body.dark #search-close { color: #f2f2f7; }

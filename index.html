@@ -27,6 +27,15 @@
         <button id="import-map" title="Open a map file (Ctrl/⌘+O)">Open file…</button>
         <button id="export-map" title="Save this map as a file (Ctrl/⌘+S)">Export…</button>
       </div>
+      <label class="d-label">This map's theme</label>
+      <div id="m-theme" class="themes"></div>
+      <label class="d-label">Layout</label>
+      <div id="m-layout" class="seg">
+        <button data-layout="both">Both sides</button>
+        <button data-layout="right">Right</button>
+        <button data-layout="down">Top-down</button>
+      </div>
+      <label class="d-label">All maps</label>
       <div id="map-list"></div>
       <p class="panel-note">Maps save automatically on this device. Export a file to back up or move a map to another device.</p>
     </div>
@@ -58,6 +67,28 @@
       <label class="d-label">Image</label>
       <div id="d-image"></div>
       <input id="d-image-input" type="file" accept="image/*" hidden />
+      <label class="d-label">Style</label>
+      <div id="d-colors" class="swatches"><input id="d-color-pick" type="color" title="Custom color" /></div>
+      <div id="d-shape" class="seg small">
+        <button data-shape="">Auto</button>
+        <button data-shape="rounded">Round</button>
+        <button data-shape="rect">Box</button>
+        <button data-shape="pill">Pill</button>
+        <button data-shape="underline">Line</button>
+        <button data-shape="none">Text</button>
+      </div>
+      <div class="d-row">
+        <div id="d-text" class="seg small">
+          <button data-t="bold"><b>B</b></button>
+          <button data-t="italic"><i>I</i></button>
+        </div>
+        <div id="d-size" class="seg small" style="flex:1">
+          <button data-size="s">S</button>
+          <button data-size="m">M</button>
+          <button data-size="l">L</button>
+          <button data-size="xl">XL</button>
+        </div>
+      </div>
       <label class="d-label">Connections</label>
       <div id="d-conns"></div>
       <button id="d-connect">Connect to another node…</button>

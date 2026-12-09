@@ -1,6 +1,7 @@
 // Draws a laid-out map onto the canvas.
 
-import { fontFor, iconRects, IMAGE_GAP, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
+import { fontFor, iconRects, IMAGE_GAP, LINE_HEIGHT, shapeFor, type Layout, type LaidOutNode } from './layout';
+import { THEMES, type Theme } from './theme';
 import type { Connection } from './model';
 
 // Decoded images, keyed by data URL. Drawing waits for them to load.
@@ -26,13 +27,10 @@ export interface Camera {
   scale: number;
 }
 
-const BRANCH_COLORS = [
-  '#4a7cff', '#f0883e', '#2fb67a', '#d94f8a', '#8b5cf6', '#e0b400', '#13a8c2', '#e5534b',
-];
-
-export function branchColor(ln: LaidOutNode): string {
-  if (ln.branch < 0) return '#1d1d1f';
-  return BRANCH_COLORS[ln.branch % BRANCH_COLORS.length];
+export function branchColor(ln: LaidOutNode, theme: Theme): string {
+  if (ln.color) return ln.color;
+  if (ln.branch < 0) return theme.rootFill;
+  return theme.palette[ln.branch % theme.palette.length];
 }
 
 /** Transient things drawn on top of the map: dragging and search. */
@@ -46,9 +44,12 @@ export interface Overlay {
   connections?: Connection[];
   /** While picking the far end of a new connection: line from this node to the pointer. */
   connectFrom?: { id: string; x: number; y: number } | null;
+  theme?: Theme;
 }
 
-function drawConnection(ctx: CanvasRenderingContext2D, a: LaidOutNode, bx: number, by: number, bw = 0, bh = 0): void {
+function drawConnection(
+  ctx: CanvasRenderingContext2D, color: string, a: LaidOutNode, bx: number, by: number, bw = 0, bh = 0,
+): void {
   // Leave from the side of each node that faces the other, with an arrow at the end.
   const dx = bx - a.x;
   const ax = a.x + Math.sign(dx || 1) * (a.w / 2);
@@ -58,7 +59,7 @@ function drawConnection(ctx: CanvasRenderingContext2D, a: LaidOutNode, bx: numbe
   const lift = Math.min(160, 40 + Math.abs(ex - ax) * 0.25 + Math.abs(ey - ay) * 0.1);
   const c1x = ax + (ex - ax) * 0.25, c1y = Math.min(ay, ey) - lift;
   const c2x = ax + (ex - ax) * 0.75, c2y = Math.min(ay, ey) - lift;
-  ctx.strokeStyle = '#8e8e93';
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.setLineDash([7, 5]);
   ctx.beginPath();
@@ -67,7 +68,7 @@ function drawConnection(ctx: CanvasRenderingContext2D, a: LaidOutNode, bx: numbe
   ctx.stroke();
   ctx.setLineDash([]);
   const ang = Math.atan2(ey - c2y, ex - c2x);
-  ctx.fillStyle = '#8e8e93';
+  ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(ex, ey);
   ctx.lineTo(ex - 11 * Math.cos(ang - 0.4), ey - 11 * Math.sin(ang - 0.4));
@@ -77,9 +78,10 @@ function drawConnection(ctx: CanvasRenderingContext2D, a: LaidOutNode, bx: numbe
   void bh;
 }
 
-function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string): void {
-  const onDark = ln.depth === 0;
-  const ink = onDark ? '#ffffff' : '#6e6e73';
+function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string, theme: Theme): void {
+  const onRoot = ln.depth === 0;
+  const ink = onRoot ? theme.rootText : theme.muted;
+  const fill = onRoot ? theme.rootFill : theme.nodeFill;
   for (const r of iconRects(ln)) {
     const { x, y, s } = r;
     ctx.lineWidth = 1.8;
@@ -89,7 +91,7 @@ function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string
       const done = ln.node.task === 'done';
       ctx.beginPath();
       ctx.roundRect(x + 1, y + 1, s - 2, s - 2, 5);
-      ctx.fillStyle = done ? color : onDark ? 'transparent' : '#fff';
+      ctx.fillStyle = done ? color : fill;
       ctx.fill();
       ctx.strokeStyle = done ? color : ink;
       ctx.stroke();
@@ -111,7 +113,7 @@ function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string
       ctx.moveTo(x + 6, y + 13.5); ctx.lineTo(x + s - 9, y + 13.5);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = onDark ? '#ffffff' : '#4a7cff';
+      ctx.strokeStyle = onRoot ? theme.rootText : color;
       ctx.beginPath();
       ctx.roundRect(x + 1.5, y + 6.5, 9, 5, 2.5);
       ctx.roundRect(x + 7.5, y + 6.5, 9, 5, 2.5);
@@ -126,7 +128,7 @@ function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string
     const frac = ln.progress.done / ln.progress.total;
     ctx.beginPath();
     ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-    ctx.strokeStyle = onDark ? '#ffffff' : color;
+    ctx.strokeStyle = onRoot ? theme.rootText : color;
     ctx.lineWidth = 1.8;
     ctx.stroke();
     if (frac > 0) {
@@ -134,7 +136,7 @@ function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, 5.5, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
       ctx.closePath();
-      ctx.fillStyle = onDark ? '#ffffff' : color;
+      ctx.fillStyle = onRoot ? theme.rootText : color;
       ctx.fill();
     }
   }
@@ -151,8 +153,11 @@ export function drawMap(
   overlay: Overlay = {},
 ): void {
   const faded = (id: string) => overlay.dragIds?.has(id) ?? false;
+  const theme = overlay.theme ?? THEMES.classic;
+  const down = layout.mode === 'down';
   ctx.save();
-  ctx.clearRect(0, 0, viewW, viewH);
+  ctx.fillStyle = theme.background;
+  ctx.fillRect(0, 0, viewW, viewH);
   ctx.translate(viewW / 2, viewH / 2);
   ctx.scale(cam.scale, cam.scale);
   ctx.translate(-cam.x, -cam.y);
@@ -161,18 +166,30 @@ export function drawMap(
   for (const ln of layout.nodes) {
     if (!ln.parent) continue;
     const p = ln.parent;
-    const x1 = p.x + ln.side * (p.w / 2);
-    const y1 = p.y;
-    const x2 = ln.x - ln.side * (ln.w / 2);
-    const y2 = ln.y;
-    const mid = (x1 + x2) / 2;
     ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
-    ctx.strokeStyle = branchColor(ln);
+    ctx.strokeStyle = branchColor(ln, theme);
     ctx.lineWidth = Math.max(1.5, 5 - ln.depth);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.bezierCurveTo(mid, y1, mid, y2, x2, y2);
+    if (down) {
+      // Spread the start points along the parent's bottom edge so lines don't cross.
+      const spread = Math.max(0, p.w / 2 - 12);
+      const x1 = p.x + Math.max(-spread, Math.min(spread, (ln.x - p.x) * 0.35));
+      const y1 = p.y + p.h / 2, x2 = ln.x, y2 = ln.y - ln.h / 2;
+      const mid = (y1 + y2) / 2;
+      ctx.moveTo(x1, y1);
+      ctx.bezierCurveTo(x1, mid, x2, mid, x2, y2);
+    } else {
+      // Underlined nodes connect at their underline, like MindNode.
+      const pUnder = p.depth > 0 && shapeFor(p) === 'underline';
+      const x1 = p.x + ln.side * (p.w / 2);
+      const y1 = pUnder ? p.y + p.h / 2 : p.y;
+      const x2 = ln.x - ln.side * (ln.w / 2);
+      const y2 = shapeFor(ln) === 'underline' ? ln.y + ln.h / 2 : ln.y;
+      const mid = (x1 + x2) / 2;
+      ctx.moveTo(x1, y1);
+      ctx.bezierCurveTo(mid, y1, mid, y2, x2, y2);
+    }
     ctx.stroke();
   }
 
@@ -180,28 +197,45 @@ export function drawMap(
   for (const c of overlay.connections ?? []) {
     const a = layout.byId.get(c.from);
     const b = layout.byId.get(c.to);
-    if (a && b) drawConnection(ctx, a, b.x, b.y, b.w, b.h);
+    if (a && b) drawConnection(ctx, theme.connection, a, b.x, b.y, b.w, b.h);
   }
   if (overlay.connectFrom) {
     const a = layout.byId.get(overlay.connectFrom.id);
-    if (a) drawConnection(ctx, a, overlay.connectFrom.x, overlay.connectFrom.y);
+    if (a) drawConnection(ctx, theme.connection, a, overlay.connectFrom.x, overlay.connectFrom.y);
   }
 
   for (const ln of layout.nodes) {
     const left = ln.x - ln.w / 2;
     const top = ln.y - ln.h / 2;
-    const color = branchColor(ln);
-    const radius = ln.depth === 0 ? 16 : 10;
+    const color = branchColor(ln, theme);
+    const shape = shapeFor(ln);
+    const radius =
+      shape === 'pill' ? ln.h / 2 : shape === 'rect' ? 3 : ln.depth === 0 ? 16 : 10;
     ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
+    const isMatch = overlay.matches?.has(ln.node.id);
+    const matchFill = overlay.currentMatch === ln.node.id ? theme.highlightCurrent : isMatch ? theme.highlight : null;
 
     ctx.beginPath();
     ctx.roundRect(left, top, ln.w, ln.h, radius);
-    if (ln.depth === 0) {
-      ctx.fillStyle = '#1d1d1f';
+    if (ln.depth === 0 && shape !== 'underline' && shape !== 'none') {
+      ctx.fillStyle = ln.color ?? theme.rootFill;
       ctx.fill();
+    } else if (shape === 'underline' || shape === 'none') {
+      if (matchFill) {
+        ctx.fillStyle = matchFill;
+        ctx.fill();
+      }
+      if (shape === 'underline') {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1.5, 4 - ln.depth * 0.5);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(left, top + ln.h);
+        ctx.lineTo(left + ln.w, top + ln.h);
+        ctx.stroke();
+      }
     } else {
-      const isMatch = overlay.matches?.has(ln.node.id);
-      ctx.fillStyle = overlay.currentMatch === ln.node.id ? '#ffd54a' : isMatch ? '#fff3c2' : '#ffffff';
+      ctx.fillStyle = matchFill ?? theme.nodeFill;
       ctx.fill();
       ctx.strokeStyle = color;
       ctx.lineWidth = ln.depth === 1 ? 2.5 : 1.5;
@@ -218,16 +252,17 @@ export function drawMap(
 
     // Collapsed nodes show a small badge with the hidden child count.
     if (ln.node.collapsed && ln.node.children.length) {
-      const bx = ln.x + ln.side * (ln.w / 2 + 12);
+      const bx = down ? ln.x : ln.x + ln.side * (ln.w / 2 + 12);
+      const by = down ? ln.y + ln.h / 2 + 12 : ln.y;
       ctx.beginPath();
-      ctx.arc(bx, ln.y, 10, 0, Math.PI * 2);
+      ctx.arc(bx, by, 10, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = theme.dark ? '#1c1c1e' : '#fff';
       ctx.font = `600 11px ${'sans-serif'}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(ln.node.children.length), bx, ln.y + 0.5);
+      ctx.fillText(String(ln.node.children.length), bx, by + 0.5);
       ctx.textAlign = 'left';
     }
 
@@ -247,12 +282,13 @@ export function drawMap(
       ctx.restore();
     }
 
-    drawIcons(ctx, ln, color);
+    drawIcons(ctx, ln, color, theme);
 
     if (ln.node.id === editingId) continue; // the text box draws the text
     ctx.font = fontFor(ln.style);
     const done = ln.node.task === 'done';
-    ctx.fillStyle = ln.depth === 0 ? '#ffffff' : done ? '#8e8e93' : '#1d1d1f';
+    const onRootBox = ln.depth === 0 && shape !== 'underline' && shape !== 'none';
+    ctx.fillStyle = onRootBox ? theme.rootText : done ? theme.muted : theme.text;
     ctx.textBaseline = 'middle';
     const lineH = ln.style.fontSize * LINE_HEIGHT;
     const textTop = top + ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0);

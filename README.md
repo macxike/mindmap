@@ -43,6 +43,8 @@ Safari keep separate lists, so use Export / Open file to move maps between them.
 | Make a task / tick it off | Ctrl/⌘+D | Task, or click the checkbox |
 | Note, link, image, connections | Ctrl/⌘+I | Details |
 | Connect two nodes | | Details → Connect to another node…, then click the other node |
+| Node color, shape, bold/italic, size | | Details → Style |
+| Map theme (Classic, Dark, Pastel, Mono) and layout (both sides, right, top-down) | | ☰ Maps |
 | Fit map to screen | Ctrl/⌘+0 | Fit |
 | Pan | | Drag empty space, or two-finger scroll |
 | Zoom | | Mouse wheel, trackpad pinch, or two-finger pinch |

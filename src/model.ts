@@ -16,9 +16,25 @@ export interface MapNode {
   link?: string;
   /** An image shown above the text, stored inline as a data URL. */
   image?: NodeImage;
+  /** Visual overrides. `color` also applies to the node's whole branch. */
+  style?: NodeLook;
   /** Only meaningful on direct children of the root. */
   side?: Side;
 }
+
+export type Shape = 'rounded' | 'rect' | 'pill' | 'underline' | 'none';
+export type TextSize = 's' | 'm' | 'l' | 'xl';
+
+export interface NodeLook {
+  color?: string; // #rrggbb
+  shape?: Shape;
+  bold?: boolean;
+  italic?: boolean;
+  size?: TextSize;
+}
+
+export type ThemeName = 'classic' | 'dark' | 'pastel' | 'mono';
+export type LayoutMode = 'both' | 'right' | 'down';
 
 export interface NodeImage {
   src: string;
@@ -36,6 +52,8 @@ export interface Connection {
 export interface MindMap {
   root: MapNode;
   connections?: Connection[];
+  theme?: ThemeName;
+  layout?: LayoutMode;
 }
 
 let counter = 0;
@@ -172,6 +190,7 @@ export function cloneWithNewIds(node: MapNode): MapNode {
   if (node.task) out.task = node.task;
   if (node.link) out.link = node.link;
   if (node.image) out.image = { ...node.image };
+  if (node.style) out.style = { ...node.style };
   return out;
 }
 

@@ -135,12 +135,27 @@ function validate(data: unknown): MindMap | null {
     ) {
       out.image = { src: img.src, w: img.w, h: img.h };
     }
+    const st = o.style as Record<string, unknown> | undefined;
+    if (st && typeof st === 'object') {
+      const look: NonNullable<MindMap['root']['style']> = {};
+      if (typeof st.color === 'string' && /^#[0-9a-f]{6}$/i.test(st.color)) look.color = st.color;
+      if (['rounded', 'rect', 'pill', 'underline', 'none'].includes(st.shape as string)) {
+        look.shape = st.shape as NonNullable<typeof look.shape>;
+      }
+      if (st.bold === true) look.bold = true;
+      if (st.italic === true) look.italic = true;
+      if (['s', 'm', 'l', 'xl'].includes(st.size as string)) look.size = st.size as NonNullable<typeof look.size>;
+      if (Object.keys(look).length) out.style = look;
+    }
     if (o.side === 1 || o.side === -1) out.side = o.side;
     return out;
   };
   const root = node((data as { root?: unknown } | null)?.root, 0);
   if (!root) return null;
   const map: MindMap = { root };
+  const d = data as { theme?: unknown; layout?: unknown };
+  if (['classic', 'dark', 'pastel', 'mono'].includes(d.theme as string)) map.theme = d.theme as MindMap['theme'];
+  if (['both', 'right', 'down'].includes(d.layout as string)) map.layout = d.layout as MindMap['layout'];
   const conns = (data as { connections?: unknown }).connections;
   if (Array.isArray(conns)) {
     map.connections = conns

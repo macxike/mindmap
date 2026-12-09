@@ -23,6 +23,8 @@ import {
   addConnection, normalizeLink, removeConnection,
 } from './model';
 import { iconRects, IMAGE_GAP } from './layout';
+import { THEMES, themeFor } from './theme';
+import type { LayoutMode, NodeLook, Shape, TextSize, ThemeName } from './model';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
 import { drawMap, hitTest, setImageLoadHandler, type Camera, type Overlay } from './render';
 import {
@@ -90,6 +92,12 @@ function resize(): void {
 function draw(): void {
   const { w, h } = viewSize();
   overlay.connections = map.connections;
+  const theme = themeFor(map.theme);
+  if (overlay.theme !== theme) {
+    overlay.theme = theme;
+    document.body.classList.toggle('dark', theme.dark);
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme.background);
+  }
   drawMap(ctx, layout, cam, w, h, selectedId, editingId, overlay);
   positionEditor();
 }
@@ -195,7 +203,10 @@ function positionEditor(): void {
     font: fontFor({ ...ln.style, fontSize: ln.style.fontSize * s }),
     lineHeight: String(LINE_HEIGHT),
     padding: `${(ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0)) * s}px ${(ln.style.padX + ln.rightW) * s}px ${ln.style.padY * s}px ${(ln.style.padX + ln.leftW) * s}px`,
-    color: ln.depth === 0 ? '#fff' : '#1d1d1f',
+    color:
+      ln.depth === 0 && !['underline', 'none'].includes(ln.node.style?.shape ?? '')
+        ? themeFor(map.theme).rootText
+        : themeFor(map.theme).text,
   });
 }
 
@@ -332,7 +343,25 @@ function moveSelection(key: string): void {
   }
   let target: LaidOutNode | null = null;
   const visibleKids = layout.nodes.filter((n) => n.parent === cur);
-  if (key === 'ArrowUp' || key === 'ArrowDown') {
+  if (layout.mode === 'down') {
+    // Top-down tree: Down goes to the middle child, Up to the parent,
+    // Left/Right to the nearest node in that direction on about the same row.
+    if (key === 'ArrowDown') target = visibleKids[Math.floor((visibleKids.length - 1) / 2)] ?? null;
+    else if (key === 'ArrowUp') target = cur.parent;
+    else {
+      const dir = key === 'ArrowRight' ? 1 : -1;
+      let best = Infinity;
+      for (const n of layout.nodes) {
+        const dx = (n.x - cur.x) * dir;
+        if (dx <= 0 || n === cur) continue;
+        const score = dx + Math.abs(n.y - cur.y) * 3;
+        if (score < best) {
+          best = score;
+          target = n;
+        }
+      }
+    }
+  } else if (key === 'ArrowUp' || key === 'ArrowDown') {
     // Nearest node above/below in roughly the same column.
     const dir = key === 'ArrowUp' ? -1 : 1;
     let best = Infinity;
@@ -458,7 +487,10 @@ function dropTargetAt(wx: number, wy: number): { id: string; mode: DropMode } | 
   const hit = hitTest(layout, wx, wy);
   if (!hit || drag.ids.has(hit.node.id)) return null;
   if (!hit.parent) return { id: hit.node.id, mode: 'child' };
-  const rel = (wy - (hit.y - hit.h / 2)) / hit.h; // 0 = top edge, 1 = bottom edge
+  const rel =
+    layout.mode === 'down'
+      ? (wx - (hit.x - hit.w / 2)) / hit.w // 0 = left edge, 1 = right edge
+      : (wy - (hit.y - hit.h / 2)) / hit.h; // 0 = top edge, 1 = bottom edge
   if (rel < 0.25) return { id: hit.node.id, mode: 'before' };
   if (rel > 0.75) return { id: hit.node.id, mode: 'after' };
   return { id: hit.node.id, mode: 'child' };
@@ -749,6 +781,7 @@ function openPanel(): void {
   if (editingId) stopEditing();
   if (saveTimer !== undefined) saveNow();
   renderPanel();
+  renderMapSettings();
   panel.classList.add('open');
 }
 
@@ -1025,6 +1058,7 @@ function renderDetails(): void {
     add.addEventListener('click', () => dImageInput.click());
     dImage.append(add);
   }
+  renderStyleControls(node);
   dConns.textContent = '';
   for (const c of map.connections ?? []) {
     if (c.from !== node.id && c.to !== node.id) continue;
@@ -1165,6 +1199,121 @@ document.getElementById('d-connect')!.addEventListener('click', startConnect);
 document.getElementById('connect-cancel')!.addEventListener('click', endConnect);
 document.getElementById('d-close')!.addEventListener('click', () => details.classList.remove('open'));
 setImageLoadHandler(() => draw());
+
+// ---------- Node style (in the details panel) ----------
+
+const dColors = document.getElementById('d-colors')!;
+const dColorPick = document.getElementById('d-color-pick') as HTMLInputElement;
+const dShape = document.getElementById('d-shape')!;
+const dText = document.getElementById('d-text')!;
+const dSize = document.getElementById('d-size')!;
+
+function setLook(change: (look: NodeLook) => void): void {
+  const node = selectedNode();
+  if (!node) return;
+  checkpoint();
+  const look: NodeLook = { ...(node.style ?? {}) };
+  change(look);
+  for (const k of Object.keys(look) as (keyof NodeLook)[]) {
+    if (look[k] === undefined || look[k] === false) delete look[k];
+  }
+  if (Object.keys(look).length) node.style = look;
+  else delete node.style;
+  refresh();
+}
+
+function buildSwatches(): void {
+  dColors.querySelectorAll('.swatch').forEach((el) => el.remove());
+  const auto = document.createElement('button');
+  auto.className = 'swatch auto';
+  auto.title = 'Automatic';
+  auto.dataset.color = '';
+  dColors.insertBefore(auto, dColorPick);
+  for (const c of themeFor(map.theme).palette) {
+    const b = document.createElement('button');
+    b.className = 'swatch';
+    b.style.background = c;
+    b.dataset.color = c;
+    b.title = c;
+    dColors.insertBefore(b, dColorPick);
+  }
+}
+
+dColors.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.swatch');
+  if (!b) return;
+  setLook((l) => (l.color = b.dataset.color || undefined));
+});
+dColorPick.addEventListener('change', () => setLook((l) => (l.color = dColorPick.value)));
+dShape.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (b) setLook((l) => (l.shape = (b.dataset.shape || undefined) as Shape | undefined));
+});
+dText.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (b?.dataset.t === 'bold') setLook((l) => (l.bold = !l.bold));
+  if (b?.dataset.t === 'italic') setLook((l) => (l.italic = !l.italic));
+});
+dSize.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (b) setLook((l) => (l.size = (b.dataset.size === 'm' ? undefined : b.dataset.size) as TextSize | undefined));
+});
+
+function renderStyleControls(node: MapNode): void {
+  buildSwatches();
+  const look = node.style ?? {};
+  dColors.querySelectorAll<HTMLElement>('.swatch').forEach((b) =>
+    b.classList.toggle('on', (b.dataset.color ?? '') === (look.color ?? '')),
+  );
+  if (look.color) dColorPick.value = look.color;
+  dShape.querySelectorAll<HTMLElement>('button').forEach((b) =>
+    b.classList.toggle('on', (b.dataset.shape ?? '') === (look.shape ?? '')),
+  );
+  dText.querySelector('[data-t=bold]')!.classList.toggle('on', !!look.bold);
+  dText.querySelector('[data-t=italic]')!.classList.toggle('on', !!look.italic);
+  dSize.querySelectorAll<HTMLElement>('button').forEach((b) =>
+    b.classList.toggle('on', b.dataset.size === (look.size ?? 'm')),
+  );
+}
+
+// ---------- Map theme and layout (in the maps panel) ----------
+
+const mTheme = document.getElementById('m-theme')!;
+const mLayout = document.getElementById('m-layout')!;
+for (const t of Object.values(THEMES)) {
+  const b = document.createElement('button');
+  b.dataset.theme = t.name;
+  b.innerHTML = `<span class="tchip" style="background:${t.background}"><i style="background:${t.palette[0]}"></i><i style="background:${t.palette[1]}"></i><i style="background:${t.palette[2]}"></i></span>`;
+  b.append(t.label);
+  mTheme.append(b);
+}
+function renderMapSettings(): void {
+  mTheme.querySelectorAll<HTMLElement>('button').forEach((b) =>
+    b.classList.toggle('on', b.dataset.theme === (map.theme ?? 'classic')),
+  );
+  mLayout.querySelectorAll<HTMLElement>('button').forEach((b) =>
+    b.classList.toggle('on', b.dataset.layout === (map.layout ?? 'both')),
+  );
+}
+mTheme.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (!b) return;
+  checkpoint();
+  map.theme = b.dataset.theme === 'classic' ? undefined : (b.dataset.theme as ThemeName);
+  if (!map.theme) delete map.theme;
+  refresh();
+  renderMapSettings();
+});
+mLayout.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (!b) return;
+  checkpoint();
+  map.layout = b.dataset.layout === 'both' ? undefined : (b.dataset.layout as LayoutMode);
+  if (!map.layout) delete map.layout;
+  refresh();
+  fitToScreen();
+  renderMapSettings();
+});
 
 // ---------- Start: reopen the last map, or start a fresh one ----------
 
