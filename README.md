@@ -36,6 +36,10 @@ Safari keep separate lists, so use Export / Open file to move maps between them.
 | Move the selection | Arrow keys | Click / tap |
 | Fold or unfold children | . (period) | Fold |
 | Undo / redo | Ctrl/⌘+Z, Ctrl/⌘+Shift+Z or Ctrl+Y | Undo / Redo |
+| Move or reorder a node | | Drag it onto a node (middle = make child, top/bottom edge = place before/after). On touch, press and hold first. |
+| Cut / copy / paste a branch | Ctrl/⌘+X / C / V | |
+| Paste an outline | Ctrl/⌘+V indented text or a bulleted list | |
+| Search | Ctrl/⌘+F, then Enter / Shift+Enter for next/previous | Search button (top right) |
 | Fit map to screen | Ctrl/⌘+0 | Fit |
 | Pan | | Drag empty space, or two-finger scroll |
 | Zoom | | Mouse wheel, trackpad pinch, or two-finger pinch |

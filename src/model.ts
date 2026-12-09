@@ -92,3 +92,119 @@ export function remove(map: MindMap, id: string): string | null {
 export function clone(map: MindMap): MindMap {
   return JSON.parse(JSON.stringify(map)) as MindMap;
 }
+
+/** True if `id` is `ancestorId` or somewhere inside its subtree. */
+export function isInSubtree(map: MindMap, ancestorId: string, id: string): boolean {
+  const found = find(map, ancestorId);
+  if (!found) return false;
+  const stack = [found.node];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (n.id === id) return true;
+    stack.push(...n.children);
+  }
+  return false;
+}
+
+export type DropMode = 'child' | 'before' | 'after';
+
+/**
+ * Moves a node (with its subtree) relative to a target node. `side` picks the
+ * root side when the node ends up as a direct child of the root.
+ * Returns false if the move is not allowed (e.g. into its own subtree).
+ */
+export function moveNode(
+  map: MindMap, id: string, targetId: string, mode: DropMode, side?: Side,
+): boolean {
+  if (id === map.root.id || isInSubtree(map, id, targetId)) return false;
+  const src = find(map, id);
+  const dst = find(map, targetId);
+  if (!src || !src.parent || !dst) return false;
+  if (mode !== 'child' && !dst.parent) mode = 'child'; // can't be a sibling of the root
+
+  src.parent.children.splice(src.parent.children.indexOf(src.node), 1);
+  let newParent: MapNode;
+  if (mode === 'child') {
+    newParent = dst.node;
+    newParent.collapsed = false;
+    newParent.children.push(src.node);
+  } else {
+    newParent = dst.parent!;
+    const idx = newParent.children.indexOf(dst.node) + (mode === 'after' ? 1 : 0);
+    newParent.children.splice(idx, 0, src.node);
+  }
+  if (newParent === map.root) {
+    src.node.side = mode === 'child' ? (side ?? lighterSide(map.root)) : (dst.node.side ?? 1);
+  } else {
+    delete src.node.side;
+  }
+  return true;
+}
+
+/** Deep-copies a subtree, giving every node a fresh id. */
+export function cloneWithNewIds(node: MapNode): MapNode {
+  const out: MapNode = { id: newId(), text: node.text, children: node.children.map(cloneWithNewIds) };
+  if (node.collapsed) out.collapsed = true;
+  return out;
+}
+
+/** Turns a subtree into an indented plain-text outline (tabs per level). */
+export function toOutline(node: MapNode, depth = 0): string {
+  const lines = [`${'\t'.repeat(depth)}${node.text.replace(/\n/g, ' ')}`];
+  for (const c of node.children) lines.push(toOutline(c, depth + 1));
+  return lines.join('\n');
+}
+
+/**
+ * Parses indented text (tabs, spaces, or "- " / "* " bullets) into nodes.
+ * Lines with less indentation than the first become siblings at the top level.
+ */
+export function fromOutline(text: string): MapNode[] {
+  const rows = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .map((l) => {
+      const m = /^([ \t]*)(?:[-*+•]\s+|\d+[.)]\s+)?(.*)$/.exec(l)!;
+      const indent = m[1].replace(/\t/g, '    ').length;
+      return { indent, text: m[2].trim() };
+    });
+  const roots: MapNode[] = [];
+  const stack: { indent: number; node: MapNode }[] = [];
+  for (const r of rows) {
+    const node = createNode(r.text);
+    while (stack.length && stack[stack.length - 1].indent >= r.indent) stack.pop();
+    if (stack.length) stack[stack.length - 1].node.children.push(node);
+    else roots.push(node);
+    stack.push({ indent: r.indent, node });
+  }
+  return roots;
+}
+
+/** Inserts nodes as children of a parent (assigning root sides if needed). */
+export function insertChildren(map: MindMap, parentId: string, nodes: MapNode[]): void {
+  const found = find(map, parentId);
+  if (!found) return;
+  found.node.collapsed = false;
+  for (const n of nodes) {
+    if (found.node === map.root) n.side = lighterSide(map.root);
+    found.node.children.push(n);
+  }
+}
+
+/** Ids of all ancestors of a node (closest first). */
+export function ancestors(map: MindMap, id: string): MapNode[] {
+  const path: MapNode[] = [];
+  const walk = (n: MapNode): boolean => {
+    if (n.id === id) return true;
+    for (const c of n.children) {
+      if (walk(c)) {
+        path.push(n);
+        return true;
+      }
+    }
+    return false;
+  };
+  walk(map.root);
+  return path;
+}

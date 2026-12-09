@@ -30,6 +30,12 @@
       <div id="map-list"></div>
       <p class="panel-note">Maps save automatically on this device. Export a file to back up or move a map to another device.</p>
     </div>
+    <button id="search-button" title="Search (Ctrl/⌘+F)" aria-label="Search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
+    <div id="search">
+      <input id="search-input" type="text" enterkeyhint="search" placeholder="Search this map" autocomplete="off" />
+      <span id="search-count"></span>
+      <button id="search-close" title="Close (Esc)">✕</button>
+    </div>
     <input id="file-input" type="file" accept=".json,application/json" hidden />
     <div id="notice"></div>
     <div id="toolbar">

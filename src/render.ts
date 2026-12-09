@@ -17,6 +17,16 @@ export function branchColor(ln: LaidOutNode): string {
   return BRANCH_COLORS[ln.branch % BRANCH_COLORS.length];
 }
 
+/** Transient things drawn on top of the map: dragging and search. */
+export interface Overlay {
+  dragIds?: Set<string>; // the dragged node and its subtree (drawn faded)
+  dragLabel?: string;
+  dragPos?: { x: number; y: number }; // world coordinates
+  drop?: { id: string; mode: 'child' | 'before' | 'after' } | null;
+  matches?: Set<string>;
+  currentMatch?: string | null;
+}
+
 export function drawMap(
   ctx: CanvasRenderingContext2D,
   layout: Layout,
@@ -25,7 +35,9 @@ export function drawMap(
   viewH: number,
   selectedId: string | null,
   editingId: string | null,
+  overlay: Overlay = {},
 ): void {
+  const faded = (id: string) => overlay.dragIds?.has(id) ?? false;
   ctx.save();
   ctx.clearRect(0, 0, viewW, viewH);
   ctx.translate(viewW / 2, viewH / 2);
@@ -41,6 +53,7 @@ export function drawMap(
     const x2 = ln.x - ln.side * (ln.w / 2);
     const y2 = ln.y;
     const mid = (x1 + x2) / 2;
+    ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
     ctx.strokeStyle = branchColor(ln);
     ctx.lineWidth = Math.max(1.5, 5 - ln.depth);
     ctx.lineCap = 'round';
@@ -55,6 +68,7 @@ export function drawMap(
     const top = ln.y - ln.h / 2;
     const color = branchColor(ln);
     const radius = ln.depth === 0 ? 16 : 10;
+    ctx.globalAlpha = faded(ln.node.id) ? 0.25 : 1;
 
     ctx.beginPath();
     ctx.roundRect(left, top, ln.w, ln.h, radius);
@@ -62,7 +76,8 @@ export function drawMap(
       ctx.fillStyle = '#1d1d1f';
       ctx.fill();
     } else {
-      ctx.fillStyle = '#ffffff';
+      const isMatch = overlay.matches?.has(ln.node.id);
+      ctx.fillStyle = overlay.currentMatch === ln.node.id ? '#ffd54a' : isMatch ? '#fff3c2' : '#ffffff';
       ctx.fill();
       ctx.strokeStyle = color;
       ctx.lineWidth = ln.depth === 1 ? 2.5 : 1.5;
@@ -101,6 +116,50 @@ export function drawMap(
     ln.lines.forEach((line, i) => {
       ctx.fillText(line, left + ln.style.padX, textTop + lineH * (i + 0.5));
     });
+  }
+  ctx.globalAlpha = 1;
+
+  // Drop indicator: a highlighted box for "make child", a bar for "insert before/after".
+  const target = overlay.drop ? layout.byId.get(overlay.drop.id) : null;
+  if (target && overlay.drop) {
+    ctx.strokeStyle = '#4a7cff';
+    ctx.fillStyle = '#4a7cff';
+    if (overlay.drop.mode === 'child') {
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.roundRect(target.x - target.w / 2 - 6, target.y - target.h / 2 - 6, target.w + 12, target.h + 12, 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      const y = overlay.drop.mode === 'before' ? target.y - target.h / 2 - 7 : target.y + target.h / 2 + 7;
+      ctx.beginPath();
+      ctx.roundRect(target.x - target.w / 2, y - 2, target.w, 4, 2);
+      ctx.fill();
+    }
+  }
+
+  // Ghost label following the pointer while dragging.
+  if (overlay.dragPos && overlay.dragLabel !== undefined) {
+    ctx.font = `500 15px ${'-apple-system, "Segoe UI", Roboto, sans-serif'}`;
+    const text = overlay.dragLabel.split('\n')[0].slice(0, 40) || ' ';
+    const w = ctx.measureText(text).width + 20;
+    const { x, y } = overlay.dragPos;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0,0,0,0.2)';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.roundRect(x + 10, y - 16, w, 32, 9);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#4a7cff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#1d1d1f';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 20, y);
+    ctx.globalAlpha = 1;
   }
 
   ctx.restore();

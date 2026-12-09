@@ -11,11 +11,16 @@
 //   . (period)     fold or unfold the selected node's children
 //   Ctrl/⌘ + Z     undo        Ctrl/⌘ + Shift + Z or Ctrl + Y   redo
 //   Ctrl/⌘ + 0     fit the map to the screen
+//   Ctrl/⌘ + X/C/V cut, copy, paste a branch (pastes as text outline too)
+//   Ctrl/⌘ + F     search
 
 import './style.css';
-import { addChild, addSibling, clone, createMap, find, remove, type MindMap } from './model';
+import {
+  addChild, addSibling, ancestors, clone, cloneWithNewIds, createMap, find, fromOutline,
+  insertChildren, moveNode, remove, toOutline, type DropMode, type MapNode, type MindMap, type Side,
+} from './model';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
-import { drawMap, hitTest, type Camera } from './render';
+import { drawMap, hitTest, type Camera, type Overlay } from './render';
 import {
   deleteMap, FILE_EXTENSION, fromFileText, lastMapId, listMaps, loadMap, newMapId,
   requestPersistence, saveMap, toFileText,
@@ -32,6 +37,7 @@ let selectedId: string | null = map.root.id;
 let editingId: string | null = null;
 let editOriginal = '';
 const cam: Camera = { x: 0, y: 0, scale: 1 };
+const overlay: Overlay = {};
 
 // ---------- Undo / redo (whole-map snapshots; maps are small) ----------
 
@@ -79,7 +85,7 @@ function resize(): void {
 
 function draw(): void {
   const { w, h } = viewSize();
-  drawMap(ctx, layout, cam, w, h, selectedId, editingId);
+  drawMap(ctx, layout, cam, w, h, selectedId, editingId, overlay);
   positionEditor();
 }
 
@@ -343,7 +349,7 @@ function moveSelection(key: string): void {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (editingId) return;
+  if (isTyping()) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') {
     e.preventDefault();
@@ -355,7 +361,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     command('fit');
   } else if (mod) {
-    return;
+    return; // leave other shortcuts (copy, paste, find…) to their own handlers
   } else if (e.key === 'Tab') {
     e.preventDefault();
     command('child');
@@ -381,6 +387,9 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------- Mouse, trackpad and touch ----------
+//
+// Drag empty space to pan. Drag a node to move it: with a mouse, just drag;
+// on touch, press and hold the node for a moment, then drag.
 
 const pointers = new Map<number, { x: number; y: number }>();
 let panStart: { x: number; y: number; camX: number; camY: number } | null = null;
@@ -388,9 +397,70 @@ let pinchStart: { dist: number; scale: number } | null = null;
 let moved = false;
 let lastTap = { time: 0, id: '' as string | null };
 
+/** A node pressed but not yet dragged; becomes `drag` once it moves (or after a long press on touch). */
+let pressed: { id: string; x: number; y: number; touch: boolean; armed: boolean; timer: number } | null = null;
+let drag: { id: string; ids: Set<string> } | null = null;
+const LONG_PRESS_MS = 350;
+
 function localPoint(e: PointerEvent | WheelEvent): { x: number; y: number } {
   const r = canvas.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function subtreeIds(id: string): Set<string> {
+  const ids = new Set<string>();
+  const found = find(map, id);
+  const stack = found ? [found.node] : [];
+  while (stack.length) {
+    const n = stack.pop()!;
+    ids.add(n.id);
+    stack.push(...n.children);
+  }
+  return ids;
+}
+
+function startDrag(id: string): void {
+  drag = { id, ids: subtreeIds(id) };
+  selectedId = id;
+  overlay.dragIds = drag.ids;
+  overlay.dragLabel = find(map, id)?.node.text ?? '';
+  navigator.vibrate?.(10);
+}
+
+/** Works out where a dragged node would land for a pointer at world (wx, wy). */
+function dropTargetAt(wx: number, wy: number): { id: string; mode: DropMode } | null {
+  if (!drag) return null;
+  const hit = hitTest(layout, wx, wy);
+  if (!hit || drag.ids.has(hit.node.id)) return null;
+  if (!hit.parent) return { id: hit.node.id, mode: 'child' };
+  const rel = (wy - (hit.y - hit.h / 2)) / hit.h; // 0 = top edge, 1 = bottom edge
+  if (rel < 0.25) return { id: hit.node.id, mode: 'before' };
+  if (rel > 0.75) return { id: hit.node.id, mode: 'after' };
+  return { id: hit.node.id, mode: 'child' };
+}
+
+function cancelPress(): void {
+  if (pressed) window.clearTimeout(pressed.timer);
+  pressed = null;
+}
+
+function endDrag(commit: boolean): void {
+  if (drag && commit && overlay.drop) {
+    const target = overlay.drop;
+    const side: Side = (overlay.dragPos?.x ?? 0) < (layout.byId.get(map.root.id)?.x ?? 0) ? -1 : 1;
+    const before = clone(map);
+    if (moveNode(map, drag.id, target.id, target.mode, side)) {
+      undoStack.push({ map: before, sel: drag.id });
+      redoStack.length = 0;
+      selectedId = drag.id;
+    }
+  }
+  drag = null;
+  overlay.dragIds = undefined;
+  overlay.dragLabel = undefined;
+  overlay.dragPos = undefined;
+  overlay.drop = null;
+  refresh();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -400,8 +470,26 @@ canvas.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, p);
   moved = false;
   if (pointers.size === 1) {
+    const w = screenToWorld(p.x, p.y);
+    const hit = hitTest(layout, w.x, w.y);
+    if (hit && hit.parent) {
+      const touch = e.pointerType !== 'mouse';
+      pressed = { id: hit.node.id, x: p.x, y: p.y, touch, armed: !touch, timer: 0 };
+      if (touch) {
+        pressed.timer = window.setTimeout(() => {
+          if (pressed && !moved) {
+            pressed.armed = true;
+            startDrag(pressed.id);
+            overlay.dragPos = screenToWorld(pressed.x, pressed.y);
+            draw();
+          }
+        }, LONG_PRESS_MS);
+      }
+    }
     panStart = { x: p.x, y: p.y, camX: cam.x, camY: cam.y };
   } else if (pointers.size === 2) {
+    cancelPress();
+    if (drag) endDrag(false);
     const [a, b] = [...pointers.values()];
     pinchStart = { dist: Math.hypot(a.x - b.x, a.y - b.y), scale: cam.scale };
     panStart = null;
@@ -418,16 +506,26 @@ canvas.addEventListener('pointermove', (e) => {
     const target = clampScale((pinchStart.scale * dist) / pinchStart.dist);
     zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, target / cam.scale);
     moved = true;
-  } else if (panStart) {
-    const dx = p.x - panStart.x;
-    const dy = p.y - panStart.y;
-    if (Math.hypot(dx, dy) > 4) moved = true;
-    if (moved) {
-      cam.x = panStart.camX - dx / cam.scale;
-      cam.y = panStart.camY - dy / cam.scale;
-      draw();
-    }
+    return;
   }
+  if (!panStart) return;
+  const dx = p.x - panStart.x;
+  const dy = p.y - panStart.y;
+  if (Math.hypot(dx, dy) > 4) moved = true;
+  if (!moved && !drag) return;
+
+  if (pressed && pressed.armed && !drag) startDrag(pressed.id);
+  if (drag) {
+    const w = screenToWorld(p.x, p.y);
+    overlay.dragPos = w;
+    overlay.drop = dropTargetAt(w.x, w.y);
+    draw();
+    return;
+  }
+  cancelPress(); // moved before the long press fired: it's a pan
+  cam.x = panStart.camX - dx / cam.scale;
+  cam.y = panStart.camY - dy / cam.scale;
+  draw();
 });
 
 function endPointer(e: PointerEvent): void {
@@ -437,7 +535,10 @@ function endPointer(e: PointerEvent): void {
   if (pointers.size < 2) pinchStart = null;
   if (pointers.size === 0) {
     panStart = null;
-    if (!moved && e.type === 'pointerup') handleTap(p.x, p.y);
+    const wasDrag = !!drag;
+    cancelPress();
+    if (wasDrag) endDrag(e.type === 'pointerup');
+    else if (!moved && e.type === 'pointerup') handleTap(p.x, p.y);
   } else if (pointers.size === 1) {
     // Continue panning with the remaining finger.
     const [rest] = [...pointers.values()];
@@ -651,7 +752,10 @@ document.getElementById('import-map')!.addEventListener('click', () => fileInput
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || editingId) return;
   const k = e.key.toLowerCase();
-  if (k === 's') {
+  if (k === 'f') {
+    e.preventDefault();
+    openSearch();
+  } else if (k === 's') {
     e.preventDefault();
     void exportMap();
   } else if (k === 'o') {
@@ -659,6 +763,139 @@ window.addEventListener('keydown', (e) => {
     fileInput.click();
   }
 });
+
+// ---------- Cut, copy and paste ----------
+// Copies a branch as an indented text outline, so it also pastes nicely into
+// notes or email. Pasting indented text (from anywhere) creates a branch.
+
+let lastCopy: { text: string; node: MapNode } | null = null;
+
+function copySelection(e: ClipboardEvent): boolean {
+  const found = selectedId ? find(map, selectedId) : null;
+  if (!found || !e.clipboardData) return false;
+  const text = toOutline(found.node);
+  lastCopy = { text, node: clone({ root: found.node }).root };
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+  return true;
+}
+
+function isTyping(): boolean {
+  const el = document.activeElement;
+  return !!editingId || (el instanceof HTMLInputElement && el.type !== 'file');
+}
+
+document.addEventListener('copy', (e) => {
+  if (!isTyping()) copySelection(e);
+});
+
+document.addEventListener('cut', (e) => {
+  if (isTyping() || !selectedId || selectedId === map.root.id) return;
+  if (copySelection(e)) command('delete');
+});
+
+document.addEventListener('paste', (e) => {
+  if (isTyping()) return;
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  if (!text.trim()) return;
+  e.preventDefault();
+  const nodes =
+    lastCopy && text === lastCopy.text ? [cloneWithNewIds(lastCopy.node)] : fromOutline(text);
+  if (!nodes.length) return;
+  checkpoint();
+  insertChildren(map, selectedId ?? map.root.id, nodes);
+  selectedId = nodes[0].id;
+  refresh();
+  const ln = layout.byId.get(nodes[0].id);
+  if (ln) ensureVisible(ln);
+  draw();
+});
+
+// ---------- Search (Ctrl/⌘+F) ----------
+
+const searchBox = document.getElementById('search')!;
+const searchInput = document.getElementById('search-input') as HTMLInputElement;
+const searchCount = document.getElementById('search-count')!;
+let matchIds: string[] = [];
+let matchIndex = -1;
+
+function allNodes(): MapNode[] {
+  const out: MapNode[] = [];
+  const walk = (n: MapNode) => {
+    out.push(n);
+    n.children.forEach(walk);
+  };
+  walk(map.root);
+  return out;
+}
+
+function runSearch(): void {
+  const q = searchInput.value.trim().toLowerCase();
+  matchIds = q ? allNodes().filter((n) => n.text.toLowerCase().includes(q)).map((n) => n.id) : [];
+  matchIndex = matchIds.length ? 0 : -1;
+  overlay.matches = new Set(matchIds);
+  showMatch();
+}
+
+function showMatch(): void {
+  searchCount.textContent = searchInput.value.trim()
+    ? matchIds.length ? `${matchIndex + 1} of ${matchIds.length}` : 'No matches'
+    : '';
+  const id = matchIds[matchIndex];
+  overlay.currentMatch = id ?? null;
+  if (id) {
+    // Unfold any folded branches so the match can be seen.
+    let unfolded = false;
+    for (const a of ancestors(map, id)) {
+      if (a.collapsed) {
+        a.collapsed = false;
+        unfolded = true;
+      }
+    }
+    selectedId = id;
+    if (unfolded) refresh();
+    const ln = layout.byId.get(id);
+    if (ln) ensureVisible(ln);
+  }
+  draw();
+}
+
+function openSearch(): void {
+  if (editingId) stopEditing();
+  searchBox.classList.add('open');
+  searchInput.focus();
+  searchInput.select();
+  runSearch();
+}
+
+function closeSearch(): void {
+  searchBox.classList.remove('open');
+  overlay.matches = undefined;
+  overlay.currentMatch = null;
+  searchInput.blur();
+  draw();
+  updateToolbar();
+}
+
+searchInput.addEventListener('input', runSearch);
+searchInput.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSearch();
+  } else if (e.key === 'Enter' && matchIds.length) {
+    e.preventDefault();
+    matchIndex = (matchIndex + (e.shiftKey ? -1 : 1) + matchIds.length) % matchIds.length;
+    showMatch();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    searchInput.select();
+  }
+});
+document.getElementById('search-close')!.addEventListener('click', closeSearch);
+document.getElementById('search-button')!.addEventListener('click', () =>
+  searchBox.classList.contains('open') ? closeSearch() : openSearch(),
+);
 
 // ---------- Start: reopen the last map, or start a fresh one ----------
 
