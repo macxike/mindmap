@@ -45,23 +45,47 @@ export function loadMap(id: string): MindMap | null {
   }
 }
 
-/** Saves a map. Returns false if storage is full or unavailable. */
-export function saveMap(id: string, map: MindMap): boolean {
+/**
+ * Saves a map. Returns false if storage is full or unavailable.
+ * `updated` is only passed by sync, to keep the other device's timestamp.
+ */
+export function saveMap(id: string, map: MindMap, updated?: number): boolean {
   try {
-    localStorage.setItem(MAP_PREFIX + id, JSON.stringify(map));
+    const raw = JSON.stringify(map);
+    if (updated === undefined && localStorage.getItem(MAP_PREFIX + id) === raw) {
+      localStorage.setItem(LAST_KEY, id);
+      return true; // nothing changed, so keep its "last changed" time
+    }
+    localStorage.setItem(MAP_PREFIX + id, raw);
     const list = readIndex().filter((m) => m.id !== id);
-    list.push({ id, title: map.root.text.trim() || 'Untitled', updated: Date.now() });
+    list.push({ id, title: map.root.text.trim() || 'Untitled', updated: updated ?? Date.now() });
     writeIndex(list);
-    localStorage.setItem(LAST_KEY, id);
+    if (updated === undefined) localStorage.setItem(LAST_KEY, id);
     return true;
   } catch {
     return false;
   }
 }
 
-export function deleteMap(id: string): void {
+const DELETED_KEY = 'mindmap:deleted';
+
+/** Ids deleted on this device that sync still has to delete remotely. */
+export function deletedIds(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(DELETED_KEY) || '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+
+export function clearDeleted(id: string): void {
+  localStorage.setItem(DELETED_KEY, JSON.stringify(deletedIds().filter((d) => d !== id)));
+}
+
+export function deleteMap(id: string, remember = true): void {
   localStorage.removeItem(MAP_PREFIX + id);
   writeIndex(readIndex().filter((m) => m.id !== id));
+  if (remember) localStorage.setItem(DELETED_KEY, JSON.stringify([...new Set([...deletedIds(), id])]));
   if (localStorage.getItem(LAST_KEY) === id) localStorage.removeItem(LAST_KEY);
 }
 

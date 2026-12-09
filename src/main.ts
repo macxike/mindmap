@@ -26,6 +26,7 @@ import {
 import { iconRects, IMAGE_GAP } from './layout';
 import { THEMES, themeFor } from './theme';
 import { importForeign, toMarkdown, toOPML, toPDF, toPNG } from './io';
+import { getSettings, setSettings, syncNow, testSettings } from './sync';
 import type { LayoutMode, NodeLook, Shape, TextSize, ThemeName } from './model';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
 import { drawMap, hitTest, setImageLoadHandler, type Camera, type Overlay } from './render';
@@ -119,6 +120,7 @@ function saveNow(): void {
   window.clearTimeout(saveTimer);
   saveTimer = undefined;
   const ok = saveMap(mapId, map);
+  scheduleSync();
   if (!ok && !saveFailed) {
     alertBar('Could not save: this device\'s storage is full. Export your maps to files.');
   }
@@ -806,6 +808,7 @@ function openPanel(): void {
   if (saveTimer !== undefined) saveNow();
   renderPanel();
   renderMapSettings();
+  renderSync();
   panel.classList.add('open');
 }
 
@@ -1574,6 +1577,124 @@ outlineList.addEventListener('keydown', (e) => {
 
 document.getElementById('outline-close')!.addEventListener('click', toggleOutline);
 
+// ---------- Sync with a private GitHub repository ----------
+
+const syncStatus = document.getElementById('sync-status')!;
+const syncForm = document.getElementById('sync-form')!;
+const syncOn = document.getElementById('sync-on')!;
+const syncRepo = document.getElementById('sync-repo') as HTMLInputElement;
+const syncToken = document.getElementById('sync-token') as HTMLInputElement;
+let syncTimer: number | undefined;
+let lastSync = 0;
+
+function setSyncStatus(text: string): void {
+  syncStatus.textContent = text;
+}
+
+function renderSync(): void {
+  const s = getSettings();
+  syncOn.style.display = s ? '' : 'none';
+  syncForm.style.display = s ? 'none' : '';
+  document.getElementById('sync-setup')!.style.display = 'none';
+  if (s) {
+    document.getElementById('sync-repo-label')!.textContent = s.repo;
+    if (!syncStatus.textContent) {
+      setSyncStatus(lastSync ? `Last synced ${new Date(lastSync).toLocaleTimeString()}` : 'Not synced yet');
+    }
+  } else {
+    syncForm.style.display = 'none';
+    document.getElementById('sync-setup')!.style.display = '';
+  }
+}
+
+/** Syncs a few seconds after the last change, so typing doesn't trigger many uploads. */
+function scheduleSync(): void {
+  if (!getSettings()) return;
+  window.clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => void runSync(), 8000);
+}
+
+async function runSync(manual = false): Promise<void> {
+  if (!getSettings()) return;
+  if (!navigator.onLine) {
+    if (manual) setSyncStatus('Offline. Will sync when you are back online.');
+    return;
+  }
+  window.clearTimeout(syncTimer);
+  if (saveTimer !== undefined) saveNow();
+  setSyncStatus('Syncing…');
+  try {
+    const r = await syncNow();
+    lastSync = Date.now();
+    const parts = [];
+    if (r.uploaded) parts.push(`${r.uploaded} sent`);
+    if (r.downloaded) parts.push(`${r.downloaded} received`);
+    if (r.deleted) parts.push(`${r.deleted} deleted`);
+    setSyncStatus(`Synced ${new Date(lastSync).toLocaleTimeString()}${parts.length ? ` (${parts.join(', ')})` : ''}`);
+    if (r.conflicts) alertBar('A map was changed on two devices. The older version was kept as a copy.');
+    reloadAfterSync();
+  } catch (err) {
+    setSyncStatus(`Sync failed: ${(err as Error).message}`);
+    if (manual) alertBar((err as Error).message);
+  }
+}
+
+/** If sync changed or removed the open map, show the new version. */
+function reloadAfterSync(): void {
+  if (editingId || outlinePanel.contains(document.activeElement)) return;
+  const fresh = loadMap(mapId);
+  if (!fresh) {
+    const next = listMaps()[0];
+    const m = next && loadMap(next.id);
+    if (next && m) showMap(next.id, m);
+    else showMap(newMapId(), createMap());
+  } else if (JSON.stringify(fresh) !== JSON.stringify(map)) {
+    const sel = selectedId;
+    map = fresh;
+    undoStack.length = 0;
+    redoStack.length = 0;
+    selectedId = sel && find(map, sel) ? sel : map.root.id;
+    layout = computeLayout(map, ctx);
+    draw();
+    updateToolbar();
+  }
+  if (panel.classList.contains('open')) renderPanel();
+}
+
+document.getElementById('sync-setup')!.addEventListener('click', () => {
+  syncForm.style.display = '';
+  document.getElementById('sync-setup')!.style.display = 'none';
+  syncRepo.focus();
+});
+document.getElementById('sync-save')!.addEventListener('click', async () => {
+  const settings = { repo: syncRepo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''), token: syncToken.value.trim() };
+  setSyncStatus('Checking…');
+  try {
+    await testSettings(settings);
+  } catch (err) {
+    setSyncStatus((err as Error).message);
+    return;
+  }
+  setSettings(settings);
+  syncToken.value = '';
+  renderSync();
+  await runSync(true);
+});
+document.getElementById('sync-now')!.addEventListener('click', () => void runSync(true));
+document.getElementById('sync-off')!.addEventListener('click', () => {
+  if (!confirm('Turn off sync on this device? Your maps stay here and on GitHub.')) return;
+  setSettings(null);
+  setSyncStatus('');
+  renderSync();
+});
+for (const el of [syncRepo, syncToken]) el.addEventListener('keydown', (e) => e.stopPropagation());
+
+// Sync when the app opens, comes back to the foreground, or reconnects.
+window.addEventListener('online', () => void runSync());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Date.now() - lastSync > 30000) void runSync();
+});
+
 // ---------- Start: reopen the last map, or start a fresh one ----------
 
 requestPersistence();
@@ -1608,3 +1729,4 @@ layout = computeLayout(map, ctx);
 resize();
 updateToolbar();
 if (layout.nodes.length > 1) fitToScreen();
+void runSync();

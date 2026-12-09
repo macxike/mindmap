@@ -24,6 +24,21 @@ The app is published at **https://macxike.github.io/mindmap/** every time `main`
 After the first visit it works offline. Maps are stored per app: the home-screen app and
 Safari keep separate lists, so use Export / Open file to move maps between them.
 
+## Sync between devices
+
+Maps can sync through a **private** GitHub repository (for example `macxike/mindmap-data`):
+
+1. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new):
+   *Repository access* → *Only select repositories* → the data repo;
+   *Permissions* → *Contents* → **Read and write**.
+2. In the app, open **☰ Maps → Set up sync with GitHub…**, enter `owner/repo` and the token.
+3. Repeat step 2 on each device (the same token works, or make one per device).
+
+The app then syncs when it opens, a few seconds after each change, and when you tap **Sync now**.
+Each map is a file in `maps/` in that repo, so GitHub keeps a full history. If the same map was
+changed on two devices before syncing, the newest change wins and the other is kept as a copy.
+The token is stored only on the device and is only ever sent to GitHub.
+
 ## Using the editor
 
 | Action | Keyboard | Mouse / touch |

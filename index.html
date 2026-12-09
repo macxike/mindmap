@@ -44,6 +44,26 @@
       </div>
       <label class="d-label">All maps</label>
       <div id="map-list"></div>
+      <label class="d-label">Sync</label>
+      <div id="sync">
+        <button id="sync-setup">Set up sync with GitHub…</button>
+        <div id="sync-form" style="display:none">
+          <p class="panel-note">Use a <b>private</b> GitHub repository (an empty one is fine) and a
+            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
+            limited to that repository, with <b>Contents: Read and write</b>. Do this once on each device.</p>
+          <input id="sync-repo" placeholder="owner/repository" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <input id="sync-token" type="password" placeholder="github_pat_…" autocomplete="off" />
+          <button id="sync-save">Save and sync</button>
+        </div>
+        <div id="sync-on" style="display:none">
+          <div class="sync-repo">Syncing with <b id="sync-repo-label"></b></div>
+          <div class="panel-actions">
+            <button id="sync-now">Sync now</button>
+            <button id="sync-off">Turn off</button>
+          </div>
+        </div>
+        <div id="sync-status" class="panel-note"></div>
+      </div>
       <p class="panel-note">Maps save automatically on this device. Export a file to back up or move a map to another device.</p>
     </div>
     <button id="search-button" title="Search (Ctrl/⌘+F)" aria-label="Search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
