@@ -5,10 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Mind Map</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <canvas id="board"></canvas>
+    <canvas id="board" tabindex="0"></canvas>
+    <textarea id="editor" spellcheck="false" autocapitalize="sentences"></textarea>
+    <div id="toolbar">
+      <button data-cmd="child" title="Add child (Tab)">＋ Child</button>
+      <button data-cmd="sibling" title="Add sibling (Enter)">＋ Sibling</button>
+      <button data-cmd="edit" title="Edit (Space, double-click)">Edit</button>
+      <button data-cmd="fold" title="Fold / unfold (.)">Fold</button>
+      <button data-cmd="delete" title="Delete (Delete)">Delete</button>
+      <span class="sep"></span>
+      <button data-cmd="undo" title="Undo (Ctrl/⌘+Z)">Undo</button>
+      <button data-cmd="redo" title="Redo (Ctrl/⌘+Shift+Z)">Redo</button>
+      <button data-cmd="fit" title="Fit to screen (Ctrl/⌘+0)">Fit</button>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
