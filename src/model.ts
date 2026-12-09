@@ -8,12 +8,34 @@ export interface MapNode {
   text: string;
   children: MapNode[];
   collapsed?: boolean;
+  /** Longer free-form text shown in the details panel. */
+  note?: string;
+  /** Present when the node is a task. */
+  task?: 'open' | 'done';
+  /** A web address opened from the node's link icon. */
+  link?: string;
+  /** An image shown above the text, stored inline as a data URL. */
+  image?: NodeImage;
   /** Only meaningful on direct children of the root. */
   side?: Side;
 }
 
+export interface NodeImage {
+  src: string;
+  w: number; // natural size in px
+  h: number;
+}
+
+/** A free line between any two nodes, drawn on top of the tree. */
+export interface Connection {
+  id: string;
+  from: string;
+  to: string;
+}
+
 export interface MindMap {
   root: MapNode;
+  connections?: Connection[];
 }
 
 let counter = 0;
@@ -86,6 +108,7 @@ export function remove(map: MindMap, id: string): string | null {
   const idx = siblings.indexOf(found.node);
   siblings.splice(idx, 1);
   const next = siblings[idx] ?? siblings[idx - 1] ?? found.parent;
+  pruneConnections(map);
   return next.id;
 }
 
@@ -145,6 +168,10 @@ export function moveNode(
 export function cloneWithNewIds(node: MapNode): MapNode {
   const out: MapNode = { id: newId(), text: node.text, children: node.children.map(cloneWithNewIds) };
   if (node.collapsed) out.collapsed = true;
+  if (node.note) out.note = node.note;
+  if (node.task) out.task = node.task;
+  if (node.link) out.link = node.link;
+  if (node.image) out.image = { ...node.image };
   return out;
 }
 
@@ -207,4 +234,61 @@ export function ancestors(map: MindMap, id: string): MapNode[] {
   };
   walk(map.root);
   return path;
+}
+
+/** Removes connections whose ends no longer exist. */
+export function pruneConnections(map: MindMap): void {
+  if (!map.connections?.length) return;
+  const ids = new Set<string>();
+  const walk = (n: MapNode) => {
+    ids.add(n.id);
+    n.children.forEach(walk);
+  };
+  walk(map.root);
+  map.connections = map.connections.filter((c) => ids.has(c.from) && ids.has(c.to));
+}
+
+export function addConnection(map: MindMap, from: string, to: string): boolean {
+  if (from === to) return false;
+  map.connections ??= [];
+  const exists = map.connections.some(
+    (c) => (c.from === from && c.to === to) || (c.from === to && c.to === from),
+  );
+  if (exists) return false;
+  map.connections.push({ id: newId(), from, to });
+  return true;
+}
+
+export function removeConnection(map: MindMap, id: string): void {
+  map.connections = (map.connections ?? []).filter((c) => c.id !== id);
+}
+
+/** Counts tasks below a node (not counting the node itself). */
+export function taskProgress(node: MapNode): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  const walk = (n: MapNode) => {
+    for (const c of n.children) {
+      if (c.task) {
+        total += 1;
+        if (c.task === 'done') done += 1;
+      }
+      walk(c);
+    }
+  };
+  walk(node);
+  return { done, total };
+}
+
+/** Only http(s) and mailto links are allowed; bare domains get https://. */
+export function normalizeLink(raw: string): string | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  try {
+    const u = new URL(withScheme);
+    return ['http:', 'https:', 'mailto:'].includes(u.protocol) ? u.href : null;
+  } catch {
+    return null;
+  }
 }

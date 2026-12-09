@@ -2,7 +2,7 @@
 // right or left (by their `side`), and every subtree is stacked vertically
 // and centered on its parent, like MindNode's default layout.
 
-import type { MapNode, MindMap, Side } from './model';
+import { taskProgress, type MapNode, type MindMap, type Side } from './model';
 
 export const FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 export const LINE_HEIGHT = 1.3;
@@ -27,6 +27,12 @@ export function fontFor(style: NodeStyle): string {
   return `${style.fontWeight} ${style.fontSize}px ${FONT_FAMILY}`;
 }
 
+export const ICON = 18; // size of checkbox / note / link icons
+const ICON_GAP = 6;
+const IMAGE_MAX_W = 220;
+const IMAGE_MAX_H = 220;
+const IMAGE_GAP = 8;
+
 export interface LaidOutNode {
   node: MapNode;
   parent: LaidOutNode | null;
@@ -35,6 +41,13 @@ export interface LaidOutNode {
   branch: number; // index of the root branch this node belongs to (for color)
   style: NodeStyle;
   lines: string[];
+  /** Space reserved left of the text (checkbox or progress pie) and right of it (note/link icons). */
+  leftW: number;
+  rightW: number;
+  /** Drawn image size (0 if none). */
+  imgW: number;
+  imgH: number;
+  progress: { done: number; total: number };
   /** Center position and size, in world coordinates. */
   x: number;
   y: number;
@@ -93,10 +106,24 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
     ctx.font = fontFor(style);
     const lines = wrap(ctx, node.text, MAX_TEXT_WIDTH);
     const textW = Math.max(...lines.map((l) => ctx.measureText(l).width), depth === 0 ? 60 : 24);
-    const w = Math.ceil(textW + style.padX * 2);
-    const h = Math.ceil(lines.length * style.fontSize * LINE_HEIGHT + style.padY * 2);
+    const progress = taskProgress(node);
+    const leftW = node.task || progress.total ? ICON + ICON_GAP : 0;
+    const rightIcons = (node.note ? 1 : 0) + (node.link ? 1 : 0);
+    const rightW = rightIcons ? rightIcons * (ICON + ICON_GAP) : 0;
+    let imgW = 0;
+    let imgH = 0;
+    if (node.image) {
+      const k = Math.min(1, IMAGE_MAX_W / node.image.w, IMAGE_MAX_H / node.image.h);
+      imgW = Math.round(node.image.w * k);
+      imgH = Math.round(node.image.h * k);
+    }
+    const contentW = Math.max(leftW + textW + rightW, imgW);
+    const w = Math.ceil(contentW + style.padX * 2);
+    const textH = lines.length * style.fontSize * LINE_HEIGHT;
+    const h = Math.ceil(textH + style.padY * 2 + (imgH ? imgH + IMAGE_GAP : 0));
     const ln: LaidOutNode = {
-      node, parent, depth, side, branch, style, lines, x: 0, y: 0, w, h, subtreeH: h,
+      node, parent, depth, side, branch, style, lines, leftW, rightW, imgW, imgH, progress,
+      x: 0, y: 0, w, h, subtreeH: h,
     };
     nodes.push(ln);
     byId.set(node.id, ln);
@@ -149,4 +176,23 @@ export function computeLayout(map: MindMap, ctx: CanvasRenderingContext2D): Layo
   }
 
   return { nodes, byId };
+}
+
+export { IMAGE_GAP };
+
+/** Where a node's clickable icons are, in world coordinates. */
+export function iconRects(ln: LaidOutNode): { kind: 'task' | 'note' | 'link'; x: number; y: number; s: number }[] {
+  const out: { kind: 'task' | 'note' | 'link'; x: number; y: number; s: number }[] = [];
+  const left = ln.x - ln.w / 2 + ln.style.padX;
+  const textTop = ln.y - ln.h / 2 + ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0);
+  const firstLineMid = textTop + (ln.style.fontSize * LINE_HEIGHT) / 2;
+  const iy = firstLineMid - ICON / 2;
+  if (ln.node.task) out.push({ kind: 'task', x: left, y: iy, s: ICON });
+  let rx = ln.x + ln.w / 2 - ln.style.padX - ln.rightW + ICON_GAP;
+  if (ln.node.note) {
+    out.push({ kind: 'note', x: rx, y: iy, s: ICON });
+    rx += ICON + ICON_GAP;
+  }
+  if (ln.node.link) out.push({ kind: 'link', x: rx, y: iy, s: ICON });
+  return out;
 }

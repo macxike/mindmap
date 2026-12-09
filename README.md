@@ -40,6 +40,9 @@ Safari keep separate lists, so use Export / Open file to move maps between them.
 | Cut / copy / paste a branch | Ctrl/⌘+X / C / V | |
 | Paste an outline | Ctrl/⌘+V indented text or a bulleted list | |
 | Search | Ctrl/⌘+F, then Enter / Shift+Enter for next/previous | Search button (top right) |
+| Make a task / tick it off | Ctrl/⌘+D | Task, or click the checkbox |
+| Note, link, image, connections | Ctrl/⌘+I | Details |
+| Connect two nodes | | Details → Connect to another node…, then click the other node |
 | Fit map to screen | Ctrl/⌘+0 | Fit |
 | Pan | | Drag empty space, or two-finger scroll |
 | Zoom | | Mouse wheel, trackpad pinch, or two-finger pinch |

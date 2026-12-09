@@ -13,14 +13,18 @@
 //   Ctrl/⌘ + 0     fit the map to the screen
 //   Ctrl/⌘ + X/C/V cut, copy, paste a branch (pastes as text outline too)
 //   Ctrl/⌘ + F     search
+//   Ctrl/⌘ + D     make a task / tick it off
+//   Ctrl/⌘ + I     show the details panel (note, link, image, connections)
 
 import './style.css';
 import {
   addChild, addSibling, ancestors, clone, cloneWithNewIds, createMap, find, fromOutline,
   insertChildren, moveNode, remove, toOutline, type DropMode, type MapNode, type MindMap, type Side,
+  addConnection, normalizeLink, removeConnection,
 } from './model';
+import { iconRects, IMAGE_GAP } from './layout';
 import { computeLayout, fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
-import { drawMap, hitTest, type Camera, type Overlay } from './render';
+import { drawMap, hitTest, setImageLoadHandler, type Camera, type Overlay } from './render';
 import {
   deleteMap, FILE_EXTENSION, fromFileText, lastMapId, listMaps, loadMap, newMapId,
   requestPersistence, saveMap, toFileText,
@@ -85,6 +89,7 @@ function resize(): void {
 
 function draw(): void {
   const { w, h } = viewSize();
+  overlay.connections = map.connections;
   drawMap(ctx, layout, cam, w, h, selectedId, editingId, overlay);
   positionEditor();
 }
@@ -189,7 +194,7 @@ function positionEditor(): void {
     height: `${ln.h * s}px`,
     font: fontFor({ ...ln.style, fontSize: ln.style.fontSize * s }),
     lineHeight: String(LINE_HEIGHT),
-    padding: `${ln.style.padY * s}px ${ln.style.padX * s}px`,
+    padding: `${(ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0)) * s}px ${(ln.style.padX + ln.rightW) * s}px ${ln.style.padY * s}px ${(ln.style.padX + ln.leftW) * s}px`,
     color: ln.depth === 0 ? '#fff' : '#1d1d1f',
   });
 }
@@ -260,7 +265,7 @@ editor.addEventListener('blur', () => {
 
 // ---------- Commands ----------
 
-type Command = 'child' | 'sibling' | 'delete' | 'edit' | 'fold' | 'undo' | 'redo' | 'fit';
+type Command = 'child' | 'sibling' | 'delete' | 'edit' | 'fold' | 'undo' | 'redo' | 'fit' | 'task' | 'details';
 
 function command(cmd: Command): void {
   if (editingId && cmd !== 'undo' && cmd !== 'redo') stopEditing();
@@ -298,6 +303,18 @@ function command(cmd: Command): void {
       break;
     case 'redo':
       redo();
+      break;
+    case 'task': {
+      const found = find(map, id);
+      if (!found) return;
+      checkpoint();
+      // Plain node -> open task -> done task -> open task. Remove it in Details.
+      found.node.task = found.node.task === 'open' ? 'done' : 'open';
+      refresh();
+      break;
+    }
+    case 'details':
+      toggleDetails();
       break;
     case 'fit':
       fitToScreen();
@@ -357,6 +374,14 @@ window.addEventListener('keydown', (e) => {
   } else if (mod && e.key.toLowerCase() === 'y') {
     e.preventDefault();
     command('redo');
+  } else if (mod && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    command('task');
+  } else if (mod && e.key.toLowerCase() === 'i') {
+    e.preventDefault();
+    command('details');
+  } else if (e.key === 'Escape' && connectFrom) {
+    endConnect();
   } else if (mod && e.key === '0') {
     e.preventDefault();
     command('fit');
@@ -546,12 +571,44 @@ function endPointer(e: PointerEvent): void {
   }
 }
 canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointermove', (e) => {
+  if (!connectFrom) return;
+  const p = localPoint(e);
+  const w = screenToWorld(p.x, p.y);
+  overlay.connectFrom = { id: connectFrom, x: w.x, y: w.y };
+  draw();
+});
 canvas.addEventListener('pointercancel', endPointer);
 
 /** Click/tap selects; a second tap on the same node within 350 ms edits it. */
 function handleTap(sx: number, sy: number): void {
   const w = screenToWorld(sx, sy);
   const hit = hitTest(layout, w.x, w.y);
+  if (connectFrom) {
+    if (hit && hit.node.id !== connectFrom) {
+      checkpoint();
+      if (!addConnection(map, connectFrom, hit.node.id)) undoStack.pop();
+      selectedId = connectFrom;
+    }
+    endConnect();
+    refresh();
+    return;
+  }
+  if (hit) {
+    const pad = 4;
+    const icon = iconRects(hit).find(
+      (r) => w.x >= r.x - pad && w.x <= r.x + r.s + pad && w.y >= r.y - pad && w.y <= r.y + r.s + pad,
+    );
+    if (icon) {
+      selectedId = hit.node.id;
+      if (icon.kind === 'task') command('task');
+      else if (icon.kind === 'note') openDetails('note');
+      else if (icon.kind === 'link' && hit.node.link) window.open(hit.node.link, '_blank', 'noopener');
+      draw();
+      updateToolbar();
+      return;
+    }
+  }
   const now = performance.now();
   const id = hit ? hit.node.id : null;
   if (id && lastTap.id === id && now - lastTap.time < 350) {
@@ -606,6 +663,8 @@ function updateToolbar(): void {
   set('edit', !!sel);
   set('undo', undoStack.length > 0);
   set('redo', redoStack.length > 0);
+  set('task', !!sel);
+  renderDetails();
 }
 
 // ---------- Start ----------
@@ -782,7 +841,11 @@ function copySelection(e: ClipboardEvent): boolean {
 
 function isTyping(): boolean {
   const el = document.activeElement;
-  return !!editingId || (el instanceof HTMLInputElement && el.type !== 'file');
+  return (
+    !!editingId ||
+    (el instanceof HTMLInputElement && el.type !== 'file') ||
+    el instanceof HTMLTextAreaElement
+  );
 }
 
 document.addEventListener('copy', (e) => {
@@ -896,6 +959,212 @@ document.getElementById('search-close')!.addEventListener('click', closeSearch);
 document.getElementById('search-button')!.addEventListener('click', () =>
   searchBox.classList.contains('open') ? closeSearch() : openSearch(),
 );
+
+// ---------- Details panel: note, task, link, image, connections ----------
+
+const details = document.getElementById('details')!;
+const dTitle = document.getElementById('d-title')!;
+const dNote = document.getElementById('d-note') as HTMLTextAreaElement;
+const dLink = document.getElementById('d-link') as HTMLInputElement;
+const dLinkOpen = document.getElementById('d-link-open') as HTMLAnchorElement;
+const dTask = document.getElementById('d-task')!;
+const dImage = document.getElementById('d-image')!;
+const dImageInput = document.getElementById('d-image-input') as HTMLInputElement;
+const dConns = document.getElementById('d-conns')!;
+let detailsFor: string | null = null;
+let noteCheckpointed = false;
+
+function selectedNode(): MapNode | null {
+  return selectedId ? find(map, selectedId)?.node ?? null : null;
+}
+
+function openDetails(focus?: 'note'): void {
+  details.classList.add('open');
+  detailsFor = null; // force a rebuild
+  renderDetails();
+  if (focus === 'note') dNote.focus();
+}
+
+function toggleDetails(): void {
+  if (details.classList.contains('open')) details.classList.remove('open');
+  else openDetails();
+}
+
+function renderDetails(): void {
+  if (!details.classList.contains('open')) return;
+  const node = selectedNode();
+  details.classList.toggle('empty', !node);
+  if (!node) return;
+  const same = detailsFor === node.id;
+  detailsFor = node.id;
+  dTitle.textContent = node.text.trim() || 'Untitled';
+  // Don't overwrite fields the user is typing in.
+  if (!same || document.activeElement !== dNote) dNote.value = node.note ?? '';
+  if (!same || document.activeElement !== dLink) dLink.value = node.link ?? '';
+  dLinkOpen.style.display = node.link ? '' : 'none';
+  if (node.link) dLinkOpen.href = node.link;
+  for (const b of dTask.querySelectorAll<HTMLButtonElement>('button')) {
+    b.classList.toggle('on', (b.dataset.task || '') === (node.task ?? ''));
+  }
+  dImage.textContent = '';
+  if (node.image) {
+    const img = document.createElement('img');
+    img.src = node.image.src;
+    img.alt = '';
+    const rm = document.createElement('button');
+    rm.textContent = 'Remove image';
+    rm.addEventListener('click', () => {
+      checkpoint();
+      delete node.image;
+      refresh();
+    });
+    dImage.append(img, rm);
+  } else {
+    const add = document.createElement('button');
+    add.textContent = 'Add image…';
+    add.addEventListener('click', () => dImageInput.click());
+    dImage.append(add);
+  }
+  dConns.textContent = '';
+  for (const c of map.connections ?? []) {
+    if (c.from !== node.id && c.to !== node.id) continue;
+    const other = find(map, c.from === node.id ? c.to : c.from)?.node;
+    const row = document.createElement('div');
+    row.className = 'd-conn';
+    const label = document.createElement('span');
+    label.textContent = `${c.from === node.id ? '→' : '←'} ${other?.text.trim() || 'Untitled'}`;
+    const rm = document.createElement('button');
+    rm.textContent = 'Remove';
+    rm.addEventListener('click', () => {
+      checkpoint();
+      removeConnection(map, c.id);
+      refresh();
+    });
+    row.append(label, rm);
+    dConns.append(row);
+  }
+}
+
+dNote.addEventListener('focus', () => (noteCheckpointed = false));
+dNote.addEventListener('input', () => {
+  const node = selectedNode();
+  if (!node) return;
+  if (!noteCheckpointed) {
+    checkpoint();
+    noteCheckpointed = true;
+  }
+  if (dNote.value.trim()) node.note = dNote.value;
+  else delete node.note;
+  refresh();
+});
+dNote.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') dNote.blur();
+});
+
+function commitLink(): void {
+  const node = selectedNode();
+  if (!node) return;
+  const raw = dLink.value.trim();
+  const link = raw ? normalizeLink(raw) : null;
+  if (raw && !link) {
+    alertBar('That link doesn\'t look like a web address.');
+    return;
+  }
+  if ((link ?? undefined) === node.link) return;
+  checkpoint();
+  if (link) node.link = link;
+  else delete node.link;
+  dLink.value = link ?? '';
+  refresh();
+}
+dLink.addEventListener('change', commitLink);
+dLink.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    commitLink();
+    dLink.blur();
+  } else if (e.key === 'Escape') dLink.blur();
+});
+
+dTask.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  const node = selectedNode();
+  if (!b || !node) return;
+  const t = b.dataset.task as 'open' | 'done' | '';
+  if ((node.task ?? '') === t) return;
+  checkpoint();
+  if (t) node.task = t;
+  else delete node.task;
+  refresh();
+});
+
+/** Shrinks a picked photo so maps stay small enough to save on the device. */
+async function loadImage(file: File): Promise<{ src: string; w: number; h: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const MAX = 800;
+    const k = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k));
+    const h = Math.max(1, Math.round(img.naturalHeight * k));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.drawImage(img, 0, 0, w, h);
+    const png = file.type === 'image/png' || file.type === 'image/gif';
+    return { src: png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85), w, h };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+dImageInput.addEventListener('change', async () => {
+  const file = dImageInput.files?.[0];
+  dImageInput.value = '';
+  const node = selectedNode();
+  if (!file || !node) return;
+  try {
+    const image = await loadImage(file);
+    checkpoint();
+    node.image = image;
+    refresh();
+  } catch {
+    alertBar('Could not read that image.');
+  }
+});
+
+// Connect mode: the next node clicked becomes the other end of the line.
+let connectFrom: string | null = null;
+let reopenDetails = false;
+const connectHint = document.getElementById('connect-hint')!;
+
+function startConnect(): void {
+  if (!selectedId) return;
+  connectFrom = selectedId;
+  connectHint.style.display = 'block';
+  canvas.style.cursor = 'crosshair';
+  // Get the panel out of the way while picking; it comes back afterwards.
+  reopenDetails = details.classList.contains('open');
+  details.classList.remove('open');
+}
+
+function endConnect(): void {
+  connectFrom = null;
+  overlay.connectFrom = null;
+  connectHint.style.display = 'none';
+  canvas.style.cursor = '';
+  draw();
+  if (reopenDetails) openDetails();
+  reopenDetails = false;
+}
+
+document.getElementById('d-connect')!.addEventListener('click', startConnect);
+document.getElementById('connect-cancel')!.addEventListener('click', endConnect);
+document.getElementById('d-close')!.addEventListener('click', () => details.classList.remove('open'));
+setImageLoadHandler(() => draw());
 
 // ---------- Start: reopen the last map, or start a fresh one ----------
 

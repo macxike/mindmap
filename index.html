@@ -36,6 +36,33 @@
       <span id="search-count"></span>
       <button id="search-close" title="Close (Esc)">✕</button>
     </div>
+    <aside id="details">
+      <div class="panel-head">
+        <strong id="d-title"></strong>
+        <button id="d-close" title="Close">✕</button>
+      </div>
+      <p class="d-empty">Select a node to see its details.</p>
+      <label class="d-label">Note</label>
+      <textarea id="d-note" rows="6" placeholder="Add a note…"></textarea>
+      <label class="d-label">Task</label>
+      <div id="d-task" class="seg">
+        <button data-task="">None</button>
+        <button data-task="open">To do</button>
+        <button data-task="done">Done</button>
+      </div>
+      <label class="d-label">Link</label>
+      <div class="d-row">
+        <input id="d-link" type="url" inputmode="url" placeholder="https://…" autocomplete="off" />
+        <a id="d-link-open" target="_blank" rel="noopener">Open</a>
+      </div>
+      <label class="d-label">Image</label>
+      <div id="d-image"></div>
+      <input id="d-image-input" type="file" accept="image/*" hidden />
+      <label class="d-label">Connections</label>
+      <div id="d-conns"></div>
+      <button id="d-connect">Connect to another node…</button>
+    </aside>
+    <div id="connect-hint">Click the node to connect to <button id="connect-cancel">Cancel</button></div>
     <input id="file-input" type="file" accept=".json,application/json" hidden />
     <div id="notice"></div>
     <div id="toolbar">
@@ -43,6 +70,8 @@
       <button data-cmd="sibling" title="Add sibling (Enter)">＋ Sibling</button>
       <button data-cmd="edit" title="Edit (Space, double-click)">Edit</button>
       <button data-cmd="fold" title="Fold / unfold (.)">Fold</button>
+      <button data-cmd="task" title="Make a task / tick it off (Ctrl/⌘+D)">Task</button>
+      <button data-cmd="details" title="Note, link, image, connections (Ctrl/⌘+I)">Details</button>
       <button data-cmd="delete" title="Delete (Delete)">Delete</button>
       <span class="sep"></span>
       <button data-cmd="undo" title="Undo (Ctrl/⌘+Z)">Undo</button>

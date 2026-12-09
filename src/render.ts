@@ -1,6 +1,24 @@
 // Draws a laid-out map onto the canvas.
 
-import { fontFor, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
+import { fontFor, iconRects, IMAGE_GAP, LINE_HEIGHT, type Layout, type LaidOutNode } from './layout';
+import type { Connection } from './model';
+
+// Decoded images, keyed by data URL. Drawing waits for them to load.
+const images = new Map<string, HTMLImageElement>();
+let onImageLoad: () => void = () => undefined;
+export function setImageLoadHandler(fn: () => void): void {
+  onImageLoad = fn;
+}
+function imageFor(src: string): HTMLImageElement | null {
+  let img = images.get(src);
+  if (!img) {
+    img = new Image();
+    img.onload = () => onImageLoad();
+    img.src = src;
+    images.set(src, img);
+  }
+  return img.complete && img.naturalWidth ? img : null;
+}
 
 export interface Camera {
   x: number; // world point shown at the screen center
@@ -25,6 +43,101 @@ export interface Overlay {
   drop?: { id: string; mode: 'child' | 'before' | 'after' } | null;
   matches?: Set<string>;
   currentMatch?: string | null;
+  connections?: Connection[];
+  /** While picking the far end of a new connection: line from this node to the pointer. */
+  connectFrom?: { id: string; x: number; y: number } | null;
+}
+
+function drawConnection(ctx: CanvasRenderingContext2D, a: LaidOutNode, bx: number, by: number, bw = 0, bh = 0): void {
+  // Leave from the side of each node that faces the other, with an arrow at the end.
+  const dx = bx - a.x;
+  const ax = a.x + Math.sign(dx || 1) * (a.w / 2);
+  const ex = bw ? bx - Math.sign(dx || 1) * (bw / 2) : bx;
+  const ay = a.y;
+  const ey = by;
+  const lift = Math.min(160, 40 + Math.abs(ex - ax) * 0.25 + Math.abs(ey - ay) * 0.1);
+  const c1x = ax + (ex - ax) * 0.25, c1y = Math.min(ay, ey) - lift;
+  const c2x = ax + (ex - ax) * 0.75, c2y = Math.min(ay, ey) - lift;
+  ctx.strokeStyle = '#8e8e93';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 5]);
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.bezierCurveTo(c1x, c1y, c2x, c2y, ex, ey);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const ang = Math.atan2(ey - c2y, ex - c2x);
+  ctx.fillStyle = '#8e8e93';
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - 11 * Math.cos(ang - 0.4), ey - 11 * Math.sin(ang - 0.4));
+  ctx.lineTo(ex - 11 * Math.cos(ang + 0.4), ey - 11 * Math.sin(ang + 0.4));
+  ctx.closePath();
+  ctx.fill();
+  void bh;
+}
+
+function drawIcons(ctx: CanvasRenderingContext2D, ln: LaidOutNode, color: string): void {
+  const onDark = ln.depth === 0;
+  const ink = onDark ? '#ffffff' : '#6e6e73';
+  for (const r of iconRects(ln)) {
+    const { x, y, s } = r;
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (r.kind === 'task') {
+      const done = ln.node.task === 'done';
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 1, s - 2, s - 2, 5);
+      ctx.fillStyle = done ? color : onDark ? 'transparent' : '#fff';
+      ctx.fill();
+      ctx.strokeStyle = done ? color : ink;
+      ctx.stroke();
+      if (done) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x + 5, y + s / 2);
+        ctx.lineTo(x + s / 2 - 1, y + s - 5.5);
+        ctx.lineTo(x + s - 4.5, y + 5);
+        ctx.stroke();
+      }
+    } else if (r.kind === 'note') {
+      ctx.strokeStyle = ink;
+      ctx.beginPath();
+      ctx.roundRect(x + 3, y + 1.5, s - 6, s - 3, 2.5);
+      ctx.moveTo(x + 6, y + 6.5); ctx.lineTo(x + s - 6, y + 6.5);
+      ctx.moveTo(x + 6, y + 10); ctx.lineTo(x + s - 6, y + 10);
+      ctx.moveTo(x + 6, y + 13.5); ctx.lineTo(x + s - 9, y + 13.5);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = onDark ? '#ffffff' : '#4a7cff';
+      ctx.beginPath();
+      ctx.roundRect(x + 1.5, y + 6.5, 9, 5, 2.5);
+      ctx.roundRect(x + 7.5, y + 6.5, 9, 5, 2.5);
+      ctx.stroke();
+    }
+  }
+  // Progress pie for nodes that have tasks below them.
+  if (!ln.node.task && ln.progress.total) {
+    const cx = ln.x - ln.w / 2 + ln.style.padX + 9;
+    const textTop = ln.y - ln.h / 2 + ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0);
+    const cy = textTop + (ln.style.fontSize * LINE_HEIGHT) / 2;
+    const frac = ln.progress.done / ln.progress.total;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.strokeStyle = onDark ? '#ffffff' : color;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    if (frac > 0) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, 5.5, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.closePath();
+      ctx.fillStyle = onDark ? '#ffffff' : color;
+      ctx.fill();
+    }
+  }
 }
 
 export function drawMap(
@@ -61,6 +174,17 @@ export function drawMap(
     ctx.moveTo(x1, y1);
     ctx.bezierCurveTo(mid, y1, mid, y2, x2, y2);
     ctx.stroke();
+  }
+
+  ctx.globalAlpha = 1;
+  for (const c of overlay.connections ?? []) {
+    const a = layout.byId.get(c.from);
+    const b = layout.byId.get(c.to);
+    if (a && b) drawConnection(ctx, a, b.x, b.y, b.w, b.h);
+  }
+  if (overlay.connectFrom) {
+    const a = layout.byId.get(overlay.connectFrom.id);
+    if (a) drawConnection(ctx, a, overlay.connectFrom.x, overlay.connectFrom.y);
   }
 
   for (const ln of layout.nodes) {
@@ -107,14 +231,38 @@ export function drawMap(
       ctx.textAlign = 'left';
     }
 
+    if (ln.node.image && ln.imgW) {
+      const img = imageFor(ln.node.image.src);
+      const ix = ln.x - ln.imgW / 2;
+      const iy = top + ln.style.padY;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(ix, iy, ln.imgW, ln.imgH, 6);
+      ctx.clip();
+      if (img) ctx.drawImage(img, ix, iy, ln.imgW, ln.imgH);
+      else {
+        ctx.fillStyle = '#eceef2';
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawIcons(ctx, ln, color);
+
     if (ln.node.id === editingId) continue; // the text box draws the text
     ctx.font = fontFor(ln.style);
-    ctx.fillStyle = ln.depth === 0 ? '#ffffff' : '#1d1d1f';
+    const done = ln.node.task === 'done';
+    ctx.fillStyle = ln.depth === 0 ? '#ffffff' : done ? '#8e8e93' : '#1d1d1f';
     ctx.textBaseline = 'middle';
     const lineH = ln.style.fontSize * LINE_HEIGHT;
-    const textTop = top + ln.style.padY;
+    const textTop = top + ln.style.padY + (ln.imgH ? ln.imgH + IMAGE_GAP : 0);
+    const textLeft = left + ln.style.padX + ln.leftW;
     ln.lines.forEach((line, i) => {
-      ctx.fillText(line, left + ln.style.padX, textTop + lineH * (i + 0.5));
+      const ty = textTop + lineH * (i + 0.5);
+      ctx.fillText(line, textLeft, ty);
+      if (done && line) {
+        ctx.fillRect(textLeft, ty, ctx.measureText(line).width, 1.5);
+      }
     });
   }
   ctx.globalAlpha = 1;

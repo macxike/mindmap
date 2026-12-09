@@ -1,7 +1,7 @@
 // Saves maps in the browser's localStorage, so they survive reloads and work
 // offline. Each map is stored under its own key; a small index lists them.
 
-import type { MindMap } from './model';
+import { normalizeLink, pruneConnections, type Connection, type MindMap } from './model';
 
 const INDEX_KEY = 'mindmap:index';
 const MAP_PREFIX = 'mindmap:map:';
@@ -122,9 +122,32 @@ function validate(data: unknown): MindMap | null {
     }
     const out: MindMap['root'] = { id, text: o.text, children };
     if (o.collapsed === true) out.collapsed = true;
+    if (typeof o.note === 'string' && o.note) out.note = o.note;
+    if (o.task === 'open' || o.task === 'done') out.task = o.task;
+    if (typeof o.link === 'string') {
+      const link = normalizeLink(o.link);
+      if (link) out.link = link;
+    }
+    const img = o.image as Record<string, unknown> | undefined;
+    if (
+      img && typeof img.src === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,/.test(img.src) &&
+      typeof img.w === 'number' && typeof img.h === 'number' && img.w > 0 && img.h > 0
+    ) {
+      out.image = { src: img.src, w: img.w, h: img.h };
+    }
     if (o.side === 1 || o.side === -1) out.side = o.side;
     return out;
   };
   const root = node((data as { root?: unknown } | null)?.root, 0);
-  return root ? { root } : null;
+  if (!root) return null;
+  const map: MindMap = { root };
+  const conns = (data as { connections?: unknown }).connections;
+  if (Array.isArray(conns)) {
+    map.connections = conns
+      .filter((c): c is Connection =>
+        !!c && typeof c.id === 'string' && typeof c.from === 'string' && typeof c.to === 'string')
+      .map((c) => ({ id: c.id, from: c.from, to: c.to }));
+    pruneConnections(map);
+  }
+  return map;
 }
